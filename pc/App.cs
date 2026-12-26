@@ -117,6 +117,7 @@ namespace PocketDesk
             pairTimer.Tick += delegate { if (DateTime.UtcNow > pairEnds) StopPair(); else if (countdown != null && !countdown.IsDisposed) countdown.Text = CountdownText(); };
             host.Start();
             Build();
+            Location = new Point(area.Right - Width - Look.S(16), Math.Max(area.Top, area.Bottom - Height - Look.S(16)));
         }
 
         void Ui(Action a) { try { if (IsHandleCreated) BeginInvoke(a); } catch (Exception) { } }
@@ -241,6 +242,9 @@ namespace PocketDesk
             page.Controls.Add(about);
             Say(page, "Version " + AppInfo.Version, 13, false, 250, (y / Look.K) + 7, 154, 20, Look.Sub).TextAlign = ContentAlignment.TopRight;
             page.ResumeLayout();
+            // the window fits what it shows (the code to scan makes it taller)
+            int want = y + Look.S(44);
+            if (ClientSize.Height != want) { int bottom = Bottom; ClientSize = new Size(Look.S(420), want); if (Visible) Top = Math.Max(Screen.FromControl(this).WorkingArea.Top, bottom - Height); }
         }
 
         int Phones(int y)
@@ -289,7 +293,7 @@ namespace PocketDesk
         int PairCard(int y)
         {
             var card = new Panel { BackColor = Look.Card };
-            card.SetBounds(Look.S(16), y, Look.S(388), Look.S(330));
+            card.SetBounds(Look.S(16), y, Look.S(388), Look.S(356));
             Say(card, "Scan this code with your phone", 16, true, 20, 14, 350, 26, Look.Ink);
             var qr = new Panel { BackColor = Color.White };
             qr.SetBounds(Look.S(104), Look.S(48), Look.S(180), Look.S(180));
@@ -305,9 +309,9 @@ namespace PocketDesk
             countdown = Say(card, CountdownText(), 13, false, 20, 236, 350, 36, Look.Sub);
             var ips = Addr.Mine();
             bool ts = ips.Any(a => Addr.Tailscale(System.Net.IPAddress.Parse(a)));
-            Say(card, ts ? "Tailscale is on: the phone can connect from anywhere." : "For use away from home, install Tailscale on this PC and the phone.", 13, false, 20, 272, 350, 20, ts ? Look.Main : Look.Sub);
+            Say(card, ts ? "Tailscale is on: the phone can connect from anywhere." : "For use away from home, install Tailscale on this PC and on the phone.", 13, false, 20, 272, 350, 36, ts ? Look.Main : Look.Sub);
             var cancel = new Btn("Cancel", 14, true) { Face = Look.Bg, ForeColor = Look.Ink, Radius = 16, Under = Look.Card };
-            cancel.SetBounds(Look.S(272), Look.S(290), Look.S(100), Look.S(32));
+            cancel.SetBounds(Look.S(272), Look.S(312), Look.S(100), Look.S(32));
             cancel.Click += delegate { StopPair(); };
             card.Controls.Add(cancel);
             Round(card, 18);

@@ -460,7 +460,7 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
         LinearLayout row = new LinearLayout(this);
         row.addView(item("Keyboard", v -> { togglePanel(); toggleKeyboard(); }));
         row.addView(item("Keys", v -> { keyBar.setVisibility(keyBar.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE); togglePanel(); }));
-        modeBtn = item(touchpad ? "Touchpad" : "Touch", v -> setMode(!touchpad));
+        modeBtn = item(touchpad ? "Mode: Touchpad" : "Mode: Touch", v -> setMode(!touchpad));
         row.addView(modeBtn);
         row.addView(item("Fit", v -> { desk.zoom = 1; desk.panX = desk.panY = 0; desk.invalidate(); togglePanel(); }));
         row.addView(item("Quality", v -> pickQuality()));
@@ -495,7 +495,7 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
     private void setMode(boolean pad) {
         touchpad = pad;
         Store.prefs.edit().putString("mode", pad ? "touchpad" : "touch").apply();
-        modeBtn.setText(pad ? "Touchpad" : "Touch");
+        modeBtn.setText(pad ? "Mode: Touchpad" : "Mode: Touch");
         showInfo();
         Store.say(pad ? "Touchpad: slide to move the pointer, tap to click" : "Touch: tap where you want to click");
     }
