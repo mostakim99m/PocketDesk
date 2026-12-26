@@ -53,6 +53,10 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
         if (pc == null) { finish(); return; }
         touchpad = Store.prefs.getString("mode", "touch").equals("touchpad");
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        // black behind the system bars too, so nothing light shows around the PC's screen
+        getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.BLACK));
+        getWindow().setStatusBarColor(Color.BLACK);
+        getWindow().setNavigationBarColor(Color.BLACK);
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE | WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN);
 
         FrameLayout root = new FrameLayout(this);
@@ -96,7 +100,8 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
 
     private void immersive() {
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_FULLSCREEN
-                | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
+                | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
     }
 
     @Override public void onWindowFocusChanged(boolean has) { super.onWindowFocusChanged(has); if (has) immersive(); }
@@ -496,7 +501,7 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
     }
 
     private void pickQuality() {
-        String[] names = {"Auto (follows the connection)", "High", "Balanced", "Low (slow connections)"};
+        String[] names = {"Auto (follows the connection)", "High", "Medium", "Low (slow connections)"};
         String[] keysQ = {"auto", "high", "balanced", "low"};
         new AlertDialog.Builder(this).setTitle("Picture quality").setSingleChoiceItems(names, quality(), (d, w) -> {
             Store.prefs.edit().putString("quality", keysQ[w]).apply();

@@ -37,12 +37,13 @@ public class SettingsActivity extends Activity {
 
         choice("Theme", "theme", new String[]{"system", "light", "dark"}, new String[]{"System", "Light", "Dark"}, true);
         choice("Starts in", "mode", new String[]{"touch", "touchpad"}, new String[]{"Touch", "Touchpad"}, false);
-        choice("Picture quality", "quality", new String[]{"auto", "high", "balanced", "low"}, new String[]{"Auto", "High", "Balanced", "Low"}, false);
+        choice("Picture quality", "quality", new String[]{"auto", "high", "balanced", "low"}, new String[]{"Auto", "High", "Medium", "Low"}, false);
 
         LinearLayout g = group();
-        TextView t = Look.text(this, "Away from home\nInstall Tailscale on the PC and on this phone, signed in to the same account. PocketDesk then connects from anywhere, with nothing else to set up.", 15, false, Look.sub);
+        g.addView(Look.text(this, "Away from home", 16, true, Look.ink), Look.lp(this, -1, -2, 0, 0, 6, 0, 0));
+        TextView t = Look.text(this, "Install Tailscale on the PC and on this phone, signed in to the same account. PocketDesk then connects from anywhere, with nothing else to set up.", 15, false, Look.sub);
         t.setLineSpacing(0, 1.15f);
-        g.addView(t, Look.lp(this, -1, -2, 0, 0, 10, 0, 10));
+        g.addView(t, Look.lp(this, -1, -2, 0, 0, 6, 0, 8));
 
         Button about = Look.button(this, "About PocketDesk", Look.card, Look.main, 0, v -> About.show(this));
         col.addView(about, Look.lp(this, -1, 52, 0, 0, 0, 0, 0));

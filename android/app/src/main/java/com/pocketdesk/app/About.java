@@ -38,7 +38,7 @@ final class About {
         logo.setImageResource(R.drawable.ic_launcher);
         box.addView(logo, Look.lp(a, 72, 72, 0, 0, 0, 0, 12));
         TextView name = Look.text(a, "PocketDesk", 24, true, Look.ink);
-        box.addView(name);
+        box.addView(name, Look.lp(a, -2, -2, 0, 0, 0, 0, 0));
         TextView ver = Look.text(a, "Version " + version(a), 14, false, Look.sub);
         box.addView(ver, Look.lp(a, -2, -2, 0, 0, 2, 0, 14));
         TextView what = Look.text(a, "Control your Windows PC from this phone: live screen, touch and keyboard. At home on Wi-Fi, and anywhere with Tailscale.", 15, false, Look.ink);

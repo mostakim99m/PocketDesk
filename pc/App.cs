@@ -230,7 +230,7 @@ namespace PocketDesk
             var set = new Panel { BackColor = Look.Card };
             set.SetBounds(Look.S(16), y, Look.S(388), Look.S(112));
             AddToggle(set, "Start with Windows", 12, AutoStart, v => AutoStart = v);
-            AddToggle(set, "Show a bar at the top while a phone is connected", 58, store.ShowBar, v => { store.ShowBar = v; store.Save(); });
+            AddToggle(set, "Show a bar while a phone is connected", 58, store.ShowBar, v => { store.ShowBar = v; store.Save(); });
             Round(set, 18);
             page.Controls.Add(set);
             y = set.Bottom + Look.S(10);
