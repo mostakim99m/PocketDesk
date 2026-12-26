@@ -1,0 +1,426 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Net.NetworkInformation;
+using System.Net.Sockets;
+using System.Text;
+using System.Threading;
+
+namespace PocketDesk
+{
+    /// Message types (first byte). PC to phone: 1-9 and 21; phone to PC: 10-20 and 22.
+    public static class Kind
+    {
+        public const byte Info = 1, Frame = 2, CursorPos = 3, CursorShape = 4, Pong = 5, Bye = 6, Paired = 21;
+        public const byte Ack = 10, MoveAbs = 11, Button = 12, Wheel = 13, Key = 14, Text = 15, Settings = 16, Ping = 17, MoveRel = 19, Hello = 20, Refresh = 22;
+    }
+
+    /// Little-endian message writer.
+    public sealed class Msg
+    {
+        readonly MemoryStream m = new MemoryStream();
+        public Msg(byte kind) { m.WriteByte(kind); }
+        public Msg U8(int v) { m.WriteByte((byte)v); return this; }
+        public Msg U16(int v) { m.WriteByte((byte)v); m.WriteByte((byte)(v >> 8)); return this; }
+        public Msg U32(long v) { for (int i = 0; i < 4; i++) m.WriteByte((byte)(v >> (8 * i))); return this; }
+        public Msg U64(long v) { for (int i = 0; i < 8; i++) m.WriteByte((byte)(v >> (8 * i))); return this; }
+        public Msg Bytes(byte[] b) { m.Write(b, 0, b.Length); return this; }
+        public Msg Str(string s) { return Bytes(Encoding.UTF8.GetBytes(s ?? "")); }
+        public byte[] Done() { return m.ToArray(); }
+    }
+
+    public static class Addr
+    {
+        public static bool Tailscale(IPAddress a)
+        {
+            byte[] b = a.GetAddressBytes();
+            return b.Length == 4 && b[0] == 100 && (b[1] & 0xC0) == 64;   // 100.64.0.0/10
+        }
+
+        /// This PC's IPv4 addresses a phone can reach: Tailscale first, then the local network.
+        public static List<string> Mine()
+        {
+            var ts = new List<string>(); var lan = new List<string>();
+            try
+            {
+                foreach (var n in NetworkInterface.GetAllNetworkInterfaces())
+                {
+                    if (n.OperationalStatus != OperationalStatus.Up || n.NetworkInterfaceType == NetworkInterfaceType.Loopback) continue;
+                    foreach (var u in n.GetIPProperties().UnicastAddresses)
+                    {
+                        var a = u.Address;
+                        if (a.AddressFamily != AddressFamily.InterNetwork || IPAddress.IsLoopback(a) || a.ToString().StartsWith("169.254.")) continue;
+                        if (Tailscale(a)) ts.Add(a.ToString()); else lan.Add(a.ToString());
+                    }
+                }
+            }
+            catch (Exception) { }
+            ts.AddRange(lan);
+            return ts;
+        }
+    }
+
+    /// Listens for phones, checks who they are, and runs one session at a time.
+    public sealed class Host
+    {
+        readonly Store store;
+        TcpListener listener;
+        UdpClient finder;
+        Session current;
+        byte[] pairToken; DateTime pairUntil;
+        readonly object gate = new object();
+
+        public event Action<string, string> Connected;   // phone name, how (Wi-Fi / Tailscale)
+        public event Action<string> Disconnected;        // why
+        public event Action DevicesChanged;
+        public event Action<string> Problem;
+
+        public Host(Store s) { store = s; }
+
+        public bool Busy { get { var c = current; return c != null && c.Alive; } }
+        public string PcName { get { return Environment.MachineName; } }
+
+        public void Start()
+        {
+            try
+            {
+                listener = new TcpListener(IPAddress.Any, store.Port);
+                listener.Start();
+                new Thread(AcceptLoop) { IsBackground = true, Name = "accept" }.Start();
+            }
+            catch (Exception e) { if (Problem != null) Problem("Port " + store.Port + " is in use: " + e.Message); }
+            try
+            {
+                finder = new UdpClient();
+                finder.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
+                finder.Client.Bind(new IPEndPoint(IPAddress.Any, store.Port + 1));
+                new Thread(FindLoop) { IsBackground = true, Name = "find" }.Start();
+            }
+            catch (Exception) { }
+        }
+
+        /// A new one-time code for the QR: good for 5 minutes or one phone.
+        public string StartPairing()
+        {
+            lock (gate) { pairToken = Crypto.Random(16); pairUntil = DateTime.UtcNow.AddMinutes(5); }
+            var ips = Addr.Mine().Take(3);
+            return "PKD1;" + store.PcId + ";" + Crypto.B64u(pairToken) + ";" + store.Port + ";" + string.Join(",", ips);
+        }
+        public void StopPairing() { lock (gate) pairToken = null; }
+
+        public void Kick(string why) { var c = current; if (c != null) c.Close(why); }
+
+        void AcceptLoop()
+        {
+            while (true)
+            {
+                TcpClient c;
+                try { c = listener.AcceptTcpClient(); } catch (Exception) { return; }
+                new Thread(() => Handshake(c)) { IsBackground = true, Name = "session" }.Start();
+            }
+        }
+
+        void FindLoop()
+        {
+            while (true)
+            {
+                try
+                {
+                    var from = new IPEndPoint(IPAddress.Any, 0);
+                    byte[] q = finder.Receive(ref from);
+                    string s = Encoding.ASCII.GetString(q);
+                    if (s != "PKDQ;" + store.PcId) continue;
+                    byte[] a = Encoding.ASCII.GetBytes("PKDA;" + store.PcId + ";" + store.Port + ";" + string.Join(",", Addr.Mine()));
+                    finder.Send(a, a.Length, from);
+                }
+                catch (ObjectDisposedException) { return; }
+                catch (Exception) { Thread.Sleep(200); }
+            }
+        }
+
+        static void ReadAll(Stream s, byte[] b)
+        {
+            int got = 0;
+            while (got < b.Length) { int r = s.Read(b, got, b.Length - got); if (r <= 0) throw new EndOfStreamException(); got += r; }
+        }
+
+        void Handshake(TcpClient c)
+        {
+            Session s = null;
+            try
+            {
+                c.NoDelay = true;
+                c.ReceiveTimeout = 10000;
+                var st = c.GetStream();
+                var hi = new byte[37];
+                ReadAll(st, hi);
+                if (Encoding.ASCII.GetString(hi, 0, 4) != "PKD1") { c.Close(); return; }
+                var devId = new byte[16]; var nc = new byte[16];
+                Buffer.BlockCopy(hi, 4, devId, 0, 16); Buffer.BlockCopy(hi, 20, nc, 0, 16);
+                bool pairing = hi[36] == 1;
+                string id = Crypto.Hex(devId);
+                byte[] key = null; Device dev = null;
+                if (pairing) { lock (gate) if (pairToken != null && DateTime.UtcNow < pairUntil) key = pairToken; }
+                else { dev = store.Find(id); if (dev != null) key = dev.KeyBytes(); }
+                var ns = Crypto.Random(16);
+                var reply = new byte[21];
+                Encoding.ASCII.GetBytes("PKD1").CopyTo(reply, 0); ns.CopyTo(reply, 4);
+                reply[20] = (byte)(key != null ? 0 : pairing ? 2 : 1);   // 1: not paired, 2: pairing code no longer good
+                st.Write(reply, 0, reply.Length);
+                if (key == null) { Thread.Sleep(300); c.Close(); return; }
+
+                var ch = new Channel(st, Crypto.Hmac(key, Crypto.Utf8("PocketDesk 1"), nc, ns));
+                byte[] hello = ch.Receive();   // fails if the phone does not have the key
+                if (hello.Length < 1 || hello[0] != Kind.Hello) { c.Close(); return; }
+                string name = Encoding.UTF8.GetString(hello, 1, hello.Length - 1).Trim();
+                if (name.Length == 0) name = "Phone";
+                if (name.Length > 60) name = name.Substring(0, 60);
+
+                if (pairing)
+                {
+                    lock (gate) { if (pairToken != key) { c.Close(); return; } pairToken = null; }   // one phone per code
+                    var dk = Crypto.Random(32);
+                    lock (Store.Lock)
+                    {
+                        store.Devices.RemoveAll(d => d.Id == id);
+                        dev = new Device { Id = id, Name = name, Added = DateTime.UtcNow.Ticks };
+                        dev.SetKey(dk);
+                        store.Devices.Add(dev);
+                    }
+                    ch.Send(new Msg(Kind.Paired).Bytes(dk).Str(PcName).Done());
+                }
+                lock (Store.Lock) { dev.Name = name; dev.LastSeen = DateTime.UtcNow.Ticks; }
+                store.Save();
+                if (pairing && DevicesChanged != null) DevicesChanged();
+
+                var ip = ((IPEndPoint)c.Client.RemoteEndPoint).Address;
+                if (ip.IsIPv4MappedToIPv6) ip = ip.MapToIPv4();
+                string how = Addr.Tailscale(ip) ? "Tailscale" : "Wi-Fi";
+                s = new Session(c, ch, name, this);
+                Session old;
+                lock (gate) { old = current; current = s; }
+                if (old != null) old.Close("Another phone connected");
+                if (Connected != null) Connected(name, how);
+                c.ReceiveTimeout = 0;
+                s.Run();
+            }
+            catch (Exception) { try { c.Close(); } catch (Exception) { } }
+            finally
+            {
+                if (s != null)
+                {
+                    bool was;
+                    lock (gate) { was = current == s; if (was) current = null; }
+                    if (was && Disconnected != null) Disconnected(s.Why ?? "Disconnected");
+                }
+            }
+        }
+    }
+
+    /// One connected phone: sends the screen, carries out its mouse and keyboard.
+    public sealed class Session
+    {
+        readonly TcpClient tcp;
+        readonly Channel ch;
+        readonly Host host;
+        public readonly string Name;
+        public string Why;
+        volatile bool alive = true;
+        public bool Alive { get { return alive; } }
+
+        // what the phone asked for
+        volatile int quality = 0, maxW = 1920;
+        volatile bool rebuild = true, refresh;
+        // in-flight frames, for pacing to the connection's speed
+        readonly object flight = new object();
+        readonly Dictionary<long, long> sent = new Dictionary<long, long>();
+        double lag = 60;
+        volatile int frameW = 1, frameH = 1, screenW = 1, screenH = 1;
+        long lastHeard = Environment.TickCount, lastInput;
+
+        public Session(TcpClient c, Channel channel, string name, Host h) { tcp = c; ch = channel; Name = name; host = h; }
+
+        public void Close(string why)
+        {
+            if (!alive) return;
+            Why = why; alive = false;
+            try { ch.Send(new Msg(Kind.Bye).Str(why).Done()); } catch (Exception) { }
+            try { tcp.Close(); } catch (Exception) { }
+        }
+
+        public void Run()
+        {
+            var t = new Thread(Stream) { IsBackground = true, Name = "screen" };
+            t.Start();
+            try
+            {
+                while (alive)
+                {
+                    byte[] m = ch.Receive();
+                    lastHeard = Environment.TickCount;
+                    Handle(m);
+                }
+            }
+            catch (Exception) { if (alive) Why = "The phone went away"; }
+            alive = false;
+            try { tcp.Close(); } catch (Exception) { }
+            t.Join(2000);
+        }
+
+        static int U16(byte[] m, int o) { return m[o] | m[o + 1] << 8; }
+        static int I16(byte[] m, int o) { return (short)(m[o] | m[o + 1] << 8); }
+        static long U32(byte[] m, int o) { return (long)(uint)(m[o] | m[o + 1] << 8 | m[o + 2] << 16 | m[o + 3] << 24); }
+
+        void Handle(byte[] m)
+        {
+            if (m.Length == 0) return;
+            switch (m[0])
+            {
+                case Kind.Ack:
+                    if (m.Length < 5) return;
+                    long id = U32(m, 1);
+                    lock (flight)
+                    {
+                        long at;
+                        if (sent.TryGetValue(id, out at)) { lag = lag * 0.8 + (Environment.TickCount - at) * 0.2; sent.Remove(id); }
+                        Monitor.PulseAll(flight);
+                    }
+                    break;
+                case Kind.MoveAbs:
+                    if (m.Length < 5) return;
+                    Input.MoveTo((int)((long)U16(m, 1) * screenW / Math.Max(1, frameW)), (int)((long)U16(m, 3) * screenH / Math.Max(1, frameH)), screenW, screenH);
+                    Touched(); break;
+                case Kind.MoveRel:
+                    if (m.Length < 5) return;
+                    Input.MoveBy(I16(m, 1), I16(m, 3), screenW, screenH); Touched(); break;
+                case Kind.Button:
+                    if (m.Length < 3) return;
+                    Input.Button(m[1], m[2] != 0); Touched(); break;
+                case Kind.Wheel:
+                    if (m.Length < 5) return;
+                    Input.Wheel(I16(m, 1), I16(m, 3)); Touched(); break;
+                case Kind.Key:
+                    if (m.Length < 4) return;
+                    Input.Key(U16(m, 1), m[3] != 0); Touched(); break;
+                case Kind.Text:
+                    Input.Text(Encoding.UTF8.GetString(m, 1, m.Length - 1)); Touched(); break;
+                case Kind.Settings:
+                    if (m.Length < 4) return;
+                    quality = m[1]; maxW = Math.Max(640, Math.Min(3840, U16(m, 2))); rebuild = true; break;
+                case Kind.Ping:
+                    var pong = new byte[m.Length]; Buffer.BlockCopy(m, 0, pong, 0, m.Length); pong[0] = Kind.Pong;
+                    try { ch.Send(pong); } catch (Exception) { }
+                    break;
+                case Kind.Refresh: refresh = true; break;
+            }
+        }
+
+        void Touched() { lastInput = Environment.TickCount; }
+
+        // ---------- the screen ----------
+        int q = 70; double level = 1;   // JPEG quality and scale, tuned to the connection when Auto
+
+        void Stream()
+        {
+            Grabber g = null; Differ d = null;
+            long frameNo = 0, lastPtrHandle = 0; int lastPx = int.MinValue, lastPy = int.MinValue; bool lastShown = false;
+            int idle = 0, tuneAt = Environment.TickCount;
+            try
+            {
+                while (alive)
+                {
+                    var bounds = System.Windows.Forms.Screen.PrimaryScreen.Bounds;
+                    if (g == null || rebuild || bounds.Width != screenW || bounds.Height != screenH)
+                    {
+                        rebuild = false;
+                        if (g != null) g.Dispose();
+                        screenW = bounds.Width; screenH = bounds.Height;
+                        int mode = quality;
+                        if (mode == 1) { q = 85; level = 1; } else if (mode == 2) { q = 65; level = 1; } else if (mode == 3) { q = 45; level = 0.75; }
+                        double sc = Math.Min(1.0, (double)maxW / screenW) * level;
+                        int fw = Math.Max(320, (int)(screenW * sc)) & ~1, fh = Math.Max(200, (int)(screenH * sc)) & ~1;
+                        if (fw > screenW) fw = screenW; if (fh > screenH) fh = screenH;
+                        g = new Grabber(screenW, screenH, fw, fh);
+                        d = new Differ(fw, fh, g.Stride);
+                        frameW = fw; frameH = fh;
+                        ch.Send(new Msg(Kind.Info).U16(screenW).U16(screenH).U16(fw).U16(fh).Str(host.PcName).Done());
+                        lastPtrHandle = 0; lastPx = int.MinValue;
+                    }
+                    if (refresh) { refresh = false; d.Reset(); }
+
+                    // pointer: position every round, picture when it changes
+                    int px, py; bool shown; IntPtr ph;
+                    if (Pointer.Read(out px, out py, out shown, out ph))
+                    {
+                        int fx = (int)((long)px * frameW / screenW), fy = (int)((long)py * frameH / screenH);
+                        if (shown && ph.ToInt64() != lastPtrHandle && ph != IntPtr.Zero)
+                        {
+                            lastPtrHandle = ph.ToInt64();
+                            try
+                            {
+                                int hx, hy; byte[] png = Pointer.Picture(ph, out hx, out hy);
+                                ch.Send(new Msg(Kind.CursorShape).U16(hx).U16(hy).Bytes(png).Done());
+                            }
+                            catch (Exception) { }
+                        }
+                        if (fx != lastPx || fy != lastPy || shown != lastShown)
+                        {
+                            lastPx = fx; lastPy = fy; lastShown = shown;
+                            ch.Send(new Msg(Kind.CursorPos).U16(fx & 0xffff).U16(fy & 0xffff).U8(shown ? 1 : 0).Done());
+                        }
+                    }
+
+                    // at most two frames on the way: the picture follows the connection's speed, without a queue
+                    lock (flight)
+                    {
+                        if (sent.Count >= 2) { Monitor.Wait(flight, 30); if (sent.Count >= 2) { DropLost(); continue; } }
+                    }
+
+                    if (!g.Grab()) { Thread.Sleep(200); continue; }
+                    var rects = d.Changes(g.Bits);
+                    if (rects.Count == 0)
+                    {
+                        idle++;
+                        // quiet screen: look less often, but right away again after the phone's own input
+                        Thread.Sleep(idle > 20 && Environment.TickCount - lastInput > 1500 ? 80 : 25);
+                        continue;
+                    }
+                    idle = 0;
+                    var msg = new Msg(Kind.Frame).U32(++frameNo).U16(rects.Count);
+                    foreach (var r in rects)
+                    {
+                        byte[] jpg = Jpeg.Encode(g.Bits, g.Stride, r, q);
+                        msg.U16(r.X).U16(r.Y).U16(r.Width).U16(r.Height).U32(jpg.Length).Bytes(jpg);
+                    }
+                    lock (flight) sent[frameNo] = Environment.TickCount;
+                    ch.Send(msg.Done());
+
+                    if (quality == 0 && Environment.TickCount - tuneAt > 1000) { tuneAt = Environment.TickCount; Tune(); }
+                    Thread.Sleep(15);
+                    if (Environment.TickCount - lastHeard > 20000) { Close("The phone stopped answering"); break; }
+                }
+            }
+            catch (Exception) { if (alive) Close("Connection lost"); }
+            finally { if (g != null) g.Dispose(); }
+        }
+
+        void DropLost()
+        {
+            // frames not answered in 4 s are counted as lost, so a lost answer cannot stop the picture
+            long now = Environment.TickCount;
+            foreach (var k in sent.Where(p => now - p.Value > 4000).Select(p => p.Key).ToList()) sent.Remove(k);
+            if (now - lastHeard > 20000) Close("The phone stopped answering");
+        }
+
+        void Tune()
+        {
+            double l; lock (flight) l = lag;
+            if (l > 260) { if (q > 40) q -= 10; else if (level > 0.5) { level = level > 0.8 ? 0.75 : 0.5; rebuild = true; } }
+            else if (l < 90) { if (q < 75) q += 5; else if (level < 1) { level = level < 0.6 ? 0.75 : 1; rebuild = true; } }
+        }
+    }
+}

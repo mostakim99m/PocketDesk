@@ -1,0 +1,517 @@
+package com.pocketdesk.app;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.Context;
+import android.graphics.Color;
+import android.graphics.PointF;
+import android.os.Bundle;
+import android.os.SystemClock;
+import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.WindowManager;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.Button;
+import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
+import android.widget.ImageButton;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+
+/** The PC's screen, full screen, with touch, touchpad and keyboard. */
+public class ViewerActivity extends Activity implements KeyInput.Out {
+    private Store.Pc pc;
+    private DeskView desk;
+    private KeyInput keys;
+    private TextView status, info;
+    private Button retry;
+    private LinearLayout panel, keyBar;
+    private ImageButton menu;
+    private Button modeBtn;
+    private volatile Proto.Channel ch;
+    private volatile Socket sock;
+    private volatile boolean running;
+    private Thread net;
+    private boolean touchpad;
+    private long pingSent;
+    private int lagMs = -1;
+    private String how = "";
+    private final boolean[] mods = new boolean[4];   // Ctrl, Alt, Shift, Win: held for the next key
+    private final Button[] modBtns = new Button[4];
+    private static final int[] MOD_VK = {0x11, 0x12, 0x10, 0x5B};
+
+    @Override protected void onCreate(Bundle b) {
+        Look.apply(this);
+        super.onCreate(b);
+        pc = Store.find(getIntent().getStringExtra("pc"));
+        if (pc == null) { finish(); return; }
+        touchpad = Store.prefs.getString("mode", "touch").equals("touchpad");
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE | WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN);
+
+        FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(Color.BLACK);
+        desk = new DeskView(this);
+        desk.setOnTouchListener((v, e) -> { touch(e); return true; });
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.addView(desk, new LinearLayout.LayoutParams(-1, 0, 1));
+        keyBar = buildKeyBar();
+        keyBar.setVisibility(View.GONE);
+        col.addView(keyBar, new LinearLayout.LayoutParams(-1, -2));
+        root.addView(col, new FrameLayout.LayoutParams(-1, -1));
+
+        keys = new KeyInput(this, this);
+        root.addView(keys, new FrameLayout.LayoutParams(1, 1));
+
+        LinearLayout mid = new LinearLayout(this);
+        mid.setOrientation(LinearLayout.VERTICAL);
+        mid.setGravity(Gravity.CENTER);
+        status = Look.text(this, "", 17, false, Color.WHITE);
+        status.setGravity(Gravity.CENTER);
+        mid.addView(status, Look.lp(this, -2, -2, 0, 24, 0, 24, 14));
+        retry = Look.button(this, "Try again", Color.WHITE, Look.c(0x1b3a8f), 0, v -> connect());
+        retry.setVisibility(View.GONE);
+        mid.addView(retry, Look.lp(this, 180, 50, 0, 0, 0, 0, 0));
+        root.addView(mid, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
+
+        panel = buildPanel();
+        panel.setVisibility(View.GONE);
+        root.addView(panel, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
+
+        menu = Look.icon(this, R.drawable.ic_menu, "Menu", 0x99000000, Color.WHITE, v -> togglePanel());
+        FrameLayout.LayoutParams mp = new FrameLayout.LayoutParams(Look.dp(this, 44), Look.dp(this, 44), Gravity.TOP | Gravity.END);
+        mp.setMargins(0, Look.dp(this, 10), Look.dp(this, 10), 0);
+        root.addView(menu, mp);
+
+        setContentView(root);
+        immersive();
+    }
+
+    private void immersive() {
+        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_FULLSCREEN
+                | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
+    }
+
+    @Override public void onWindowFocusChanged(boolean has) { super.onWindowFocusChanged(has); if (has) immersive(); }
+
+    @Override protected void onStart() { super.onStart(); connect(); }
+    @Override protected void onStop() { disconnect(); super.onStop(); }
+
+    @Override public void onBackPressed() {
+        if (panel.getVisibility() == View.VISIBLE) { panel.setVisibility(View.GONE); return; }
+        new AlertDialog.Builder(this).setTitle("Disconnect from " + pc.name + "?")
+                .setPositiveButton("Disconnect", (d, w) -> finish()).setNegativeButton("Stay", null).show();
+    }
+
+    // ---------- connection ----------
+    private void connect() {
+        if (running) return;
+        running = true;
+        retry.setVisibility(View.GONE);
+        status.setText("Connecting to " + pc.name + "…");
+        status.setVisibility(View.VISIBLE);
+        final List<String> addrs = new ArrayList<>(pc.addrs);
+        net = new Thread(() -> {
+            String why = null;
+            try {
+                List<String> found = new ArrayList<>();
+                Socket s = Proto.open(pc.id, addrs, pc.port, found, 9000);
+                sock = s;
+                String a = s.getInetAddress().getHostAddress();
+                how = isTailscale(a) ? "Tailscale" : "Wi-Fi";
+                Proto.Channel c = Proto.handshake(s, Store.deviceId(), pc.keyBytes(), false, Store.phoneName());
+                s.setSoTimeout(25000);
+                ch = c;
+                runOnUiThread(() -> {
+                    Store.remember(pc, a);
+                    pc.last = System.currentTimeMillis();
+                    Store.save();
+                    status.setText("Connected. Waiting for the picture…");
+                });
+                send(new Proto.W(Proto.SETTINGS).u8(quality()).u16(1920).done());
+                Thread pinger = new Thread(this::pingLoop);
+                pinger.start();
+                while (running) handle(c.receive());
+            } catch (Proto.Refused r) { why = r.getMessage(); }
+            catch (Bye b) { why = b.getMessage(); }
+            catch (Exception e) { why = running ? (ch == null ? "Could not reach " + pc.name + ". Is PocketDesk running on it, and is the phone on the same Wi-Fi or on Tailscale?" : "The connection was lost.") : null; }
+            ch = null;
+            close();
+            boolean wasRunning = running;
+            running = false;
+            final String w = why;
+            if (wasRunning && w != null) runOnUiThread(() -> {
+                status.setText(w);
+                status.setVisibility(View.VISIBLE);
+                retry.setVisibility(View.VISIBLE);
+            });
+        });
+        net.start();
+    }
+
+    static final class Bye extends Exception { Bye(String m) { super(m); } }
+
+    private static boolean isTailscale(String a) {
+        String[] p = a.split("\\.");
+        if (p.length != 4) return false;
+        try { int x = Integer.parseInt(p[0]), y = Integer.parseInt(p[1]); return x == 100 && (y & 0xC0) == 64; } catch (Exception e) { return false; }
+    }
+
+    private int quality() {
+        String q = Store.prefs.getString("quality", "auto");
+        return q.equals("high") ? 1 : q.equals("balanced") ? 2 : q.equals("low") ? 3 : 0;
+    }
+
+    private void close() { Socket s = sock; sock = null; if (s != null) try { s.close(); } catch (Exception ignored) { } }
+
+    private void disconnect() { running = false; close(); }
+
+    private void pingLoop() {
+        while (running && ch != null) {
+            pingSent = SystemClock.elapsedRealtime();
+            send(new Proto.W(Proto.PING).u64(pingSent).done());
+            SystemClock.sleep(3000);
+        }
+    }
+
+    private void send(byte[] m) {
+        Proto.Channel c = ch;
+        if (c == null) return;
+        try { c.send(m); } catch (Exception e) { close(); }
+    }
+
+    /** Sending runs off the main thread: the network may be slow. */
+    private final java.util.concurrent.ExecutorService out = java.util.concurrent.Executors.newSingleThreadExecutor();
+    private void post(byte[] m) { out.execute(() -> send(m)); }
+
+    private void handle(byte[] m) throws Bye {
+        if (m.length == 0) return;
+        switch (m[0]) {
+            case Proto.INFO:
+                desk.setup(Proto.u16(m, 1), Proto.u16(m, 3), Proto.u16(m, 5), Proto.u16(m, 7));
+                String n = new String(m, 9, m.length - 9, StandardCharsets.UTF_8);
+                runOnUiThread(() -> { if (!n.isEmpty() && !n.equals(pc.name) && pc.name.equals("My PC")) { pc.name = n; Store.save(); } });
+                break;
+            case Proto.FRAME: {
+                long id = Proto.u32(m, 1);
+                int count = Proto.u16(m, 5), o = 7;
+                for (int i = 0; i < count && o + 12 <= m.length; i++) {
+                    int x = Proto.u16(m, o), y = Proto.u16(m, o + 2);
+                    int len = (int) Proto.u32(m, o + 8);
+                    o += 12;
+                    if (o + len > m.length) break;
+                    desk.paint(m, o, len, x, y);
+                    o += len;
+                }
+                send(new Proto.W(Proto.ACK).u32(id).done());
+                runOnUiThread(() -> { if (status.getVisibility() == View.VISIBLE) status.setVisibility(View.GONE); desk.invalidate(); });
+                break;
+            }
+            case Proto.CURSOR_POS:
+                desk.curX = Proto.u16(m, 1); desk.curY = Proto.u16(m, 3); desk.curShown = m[5] != 0;
+                runOnUiThread(() -> { desk.follow(); desk.invalidate(); });
+                break;
+            case Proto.CURSOR_SHAPE:
+                desk.setCursor(m, 5, m.length - 5, Proto.u16(m, 1), Proto.u16(m, 3));
+                break;
+            case Proto.PONG:
+                lagMs = (int) (SystemClock.elapsedRealtime() - pingSent);
+                runOnUiThread(this::showInfo);
+                break;
+            case Proto.BYE:
+                throw new Bye(new String(m, 1, m.length - 1, StandardCharsets.UTF_8));
+        }
+    }
+
+    // ---------- touch ----------
+    private float downX, downY, lastX, lastY, slop, startDist, startZoom, scrollAcc, scrollAccX, relX, relY;
+    private long downT, lastTapT;
+    private float lastTapX, lastTapY;
+    private boolean moved, held, dragging, two, twoMoved, zooming, tapDrag;
+    private PointF startMid;
+    private final Runnable longPress = () -> { if (!moved && !two) { held = true; desk.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS); } };
+
+    private void moveAbs(float vx, float vy) {
+        PointF f = desk.toFrame(vx, vy);
+        desk.curX = (int) f.x; desk.curY = (int) f.y;
+        post(new Proto.W(Proto.MOVE_ABS).u16((int) f.x).u16((int) f.y).done());
+        desk.invalidate();
+    }
+    private void button(int b, boolean down) { post(new Proto.W(Proto.BUTTON).u8(b).u8(down ? 1 : 0).done()); }
+    private void click(int b) { button(b, true); button(b, false); }
+
+    private void touch(MotionEvent e) {
+        if (!desk.ready() || ch == null) return;
+        if (slop == 0) slop = Look.dp(this, 8);
+        int n = e.getPointerCount();
+        switch (e.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                downX = lastX = e.getX(); downY = lastY = e.getY(); downT = SystemClock.uptimeMillis();
+                moved = held = dragging = two = twoMoved = zooming = false;
+                tapDrag = touchpad && downT - lastTapT < 300 && Math.hypot(downX - lastTapX, downY - lastTapY) < slop * 4;
+                if (!touchpad) {
+                    // a second tap near the first lands exactly on it, so Windows sees a double-click
+                    if (downT - lastTapT < 350 && Math.hypot(downX - lastTapX, downY - lastTapY) < slop * 3) { downX = lastTapX; downY = lastTapY; }
+                    moveAbs(downX, downY);
+                    desk.postDelayed(longPress, 450);
+                }
+                break;
+            case MotionEvent.ACTION_POINTER_DOWN:
+                desk.removeCallbacks(longPress);
+                if (dragging) { button(0, false); dragging = false; }
+                if (n == 2) {
+                    two = true; twoMoved = false; zooming = false;
+                    startDist = dist(e); startZoom = desk.zoom; startMid = mid(e);
+                    scrollAcc = scrollAccX = 0;
+                }
+                break;
+            case MotionEvent.ACTION_MOVE:
+                if (two && n >= 2) { twoFingers(e); break; }
+                if (two) break;
+                float x = e.getX(), y = e.getY();
+                if (!moved && Math.hypot(x - downX, y - downY) > slop) { moved = true; if (!held) desk.removeCallbacks(longPress); }
+                if (!moved) break;
+                if (touchpad) {
+                    if (tapDrag && !dragging) { dragging = true; button(0, true); }
+                    relative(x - lastX, y - lastY, e);
+                } else {
+                    if (held && !dragging) { dragging = true; button(0, true); }
+                    moveAbs(x, y);
+                    desk.follow();
+                }
+                lastX = x; lastY = y;
+                break;
+            case MotionEvent.ACTION_UP:
+                desk.removeCallbacks(longPress);
+                long now = SystemClock.uptimeMillis();
+                if (two) {
+                    // two fingers tapped together: right click
+                    if (!twoMoved && now - downT < 300) {
+                        if (!touchpad) moveAbs(startMid.x, startMid.y);
+                        click(1);
+                    }
+                    two = false;
+                    break;
+                }
+                if (dragging) { button(0, false); dragging = false; break; }
+                if (!touchpad && held && !moved) { click(1); break; }
+                if (!moved && now - downT < 350) {
+                    click(0);
+                    lastTapT = now; lastTapX = downX; lastTapY = downY;
+                }
+                break;
+            case MotionEvent.ACTION_CANCEL:
+                desk.removeCallbacks(longPress);
+                if (dragging) { button(0, false); dragging = false; }
+                two = false;
+                break;
+        }
+    }
+
+    private void relative(float dx, float dy, MotionEvent e) {
+        // faster finger, farther pointer
+        long dt = Math.max(1, e.getEventTime() - (e.getHistorySize() > 0 ? e.getHistoricalEventTime(0) : e.getDownTime()));
+        float speed = (float) Math.hypot(dx, dy) / dt;   // px per ms
+        float k = desk.sw / (float) Math.max(desk.getWidth(), desk.getHeight()) * (1f + Math.min(2.5f, speed * 0.9f)) * 1.1f;
+        relX += dx * k; relY += dy * k;
+        int ix = (int) relX, iy = (int) relY;
+        if (ix == 0 && iy == 0) return;
+        relX -= ix; relY -= iy;
+        post(new Proto.W(Proto.MOVE_REL).u16(ix & 0xffff).u16(iy & 0xffff).done());
+    }
+
+    private void twoFingers(MotionEvent e) {
+        float d = dist(e);
+        PointF m = mid(e);
+        if (!zooming && Math.abs(d / startDist - 1) > 0.12f) { zooming = true; twoMoved = true; }
+        if (zooming) {
+            desk.zoomAt(startZoom * d / startDist, m.x, m.y);
+            desk.panX += m.x - startMid.x; desk.panY += m.y - startMid.y;
+            desk.clampPan(); desk.invalidate();
+            startMid = m; startZoom = desk.zoom; startDist = d;
+            return;
+        }
+        float dy = m.y - startMid.y, dx = m.x - startMid.x;
+        if (!twoMoved && Math.hypot(dx, dy) > slop) twoMoved = true;
+        if (!twoMoved) return;
+        // two fingers moving together: scroll, like a laptop touchpad (fingers up, page up)
+        scrollAcc += dy * 3; scrollAccX += -dx * 3;
+        startMid = m;
+        int wy = (int) (scrollAcc / 30) * 30, wx = (int) (scrollAccX / 30) * 30;
+        if (wy != 0 || wx != 0) {
+            scrollAcc -= wy; scrollAccX -= wx;
+            post(new Proto.W(Proto.WHEEL).u16(wy & 0xffff).u16(wx & 0xffff).done());
+        }
+    }
+
+    private static float dist(MotionEvent e) { return (float) Math.hypot(e.getX(0) - e.getX(1), e.getY(0) - e.getY(1)); }
+    private static PointF mid(MotionEvent e) { return new PointF((e.getX(0) + e.getX(1)) / 2, (e.getY(0) + e.getY(1)) / 2); }
+
+    // ---------- keyboard ----------
+    @Override public void text(String s) {
+        boolean any = mods[0] || mods[1] || mods[3];
+        if (any && s.length() == 1 && Character.isLetterOrDigit(s.charAt(0)) && s.charAt(0) < 128) {
+            key(Character.toUpperCase(s.charAt(0)));
+            return;
+        }
+        post(new Proto.W(Proto.TEXT).str(s).done());
+        clearMods();
+    }
+
+    /** A key press, with Ctrl / Alt / Shift / Win if they are on. */
+    @Override public void key(int vk) {
+        for (int i = 0; i < 4; i++) if (mods[i]) post(new Proto.W(Proto.KEY).u16(MOD_VK[i]).u8(1).done());
+        post(new Proto.W(Proto.KEY).u16(vk).u8(1).done());
+        post(new Proto.W(Proto.KEY).u16(vk).u8(0).done());
+        for (int i = 3; i >= 0; i--) if (mods[i]) post(new Proto.W(Proto.KEY).u16(MOD_VK[i]).u8(0).done());
+        clearMods();
+    }
+
+    private void combo(int... vks) {
+        for (int v : vks) post(new Proto.W(Proto.KEY).u16(v).u8(1).done());
+        for (int i = vks.length - 1; i >= 0; i--) post(new Proto.W(Proto.KEY).u16(vks[i]).u8(0).done());
+    }
+
+    private void clearMods() {
+        boolean any = false;
+        for (int i = 0; i < 4; i++) { any |= mods[i]; mods[i] = false; }
+        if (any) runOnUiThread(this::paintMods);
+    }
+
+    private void paintMods() {
+        for (int i = 0; i < 4; i++) Look.paint(modBtns[i], mods[i] ? Look.main : Look.c(0x26304a), mods[i] ? Look.on : Color.WHITE, 0);
+    }
+
+    private void toggleKeyboard() {
+        InputMethodManager im = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+        if (keys.hasFocus() && keyBar.getVisibility() == View.VISIBLE && imeShown) {
+            im.hideSoftInputFromWindow(keys.getWindowToken(), 0);
+            imeShown = false;
+        } else {
+            keys.reset();
+            keys.requestFocus();
+            im.showSoftInput(keys, InputMethodManager.SHOW_FORCED);
+            imeShown = true;
+            keyBar.setVisibility(View.VISIBLE);
+        }
+    }
+    private boolean imeShown;
+
+    private Button smallKey(String label, View.OnClickListener on) {
+        Button b = Look.button(this, label, Look.c(0x26304a), Color.WHITE, 0, on);
+        b.setTextSize(14);
+        b.setPadding(Look.dp(this, 12), 0, Look.dp(this, 12), 0);
+        return b;
+    }
+
+    private LinearLayout buildKeyBar() {
+        LinearLayout row = new LinearLayout(this);
+        int p = Look.dp(this, 6);
+        row.setPadding(p, p, p, p);
+        String[] modNames = {"Ctrl", "Alt", "Shift", "Win"};
+        for (int i = 0; i < 4; i++) {
+            final int k = i;
+            modBtns[i] = smallKey(modNames[i], v -> { mods[k] = !mods[k]; paintMods(); });
+            row.addView(modBtns[i], Look.lp(this, -2, 40, 0, 0, 0, 6, 0));
+        }
+        Object[][] list = {
+                {"Esc", 0x1B}, {"Tab", 0x09}, {"←", 0x25}, {"↑", 0x26}, {"↓", 0x28}, {"→", 0x27}, {"Del", 0x2E},
+                {"Home", 0x24}, {"End", 0x23}, {"PgUp", 0x21}, {"PgDn", 0x22}};
+        for (Object[] k : list) { final int vk = (Integer) k[1]; row.addView(smallKey((String) k[0], v -> key(vk)), Look.lp(this, -2, 40, 0, 0, 0, 6, 0)); }
+        row.addView(smallKey("Alt+Tab", v -> combo(0x12, 0x09)), Look.lp(this, -2, 40, 0, 0, 0, 6, 0));
+        row.addView(smallKey("Win+D", v -> combo(0x5B, 0x44)), Look.lp(this, -2, 40, 0, 0, 0, 6, 0));
+        row.addView(smallKey("Copy", v -> combo(0x11, 0x43)), Look.lp(this, -2, 40, 0, 0, 0, 6, 0));
+        row.addView(smallKey("Paste", v -> combo(0x11, 0x56)), Look.lp(this, -2, 40, 0, 0, 0, 6, 0));
+        row.addView(smallKey("Undo", v -> combo(0x11, 0x5A)), Look.lp(this, -2, 40, 0, 0, 0, 6, 0));
+        for (int f = 1; f <= 12; f++) { final int vk = 0x6F + f; row.addView(smallKey("F" + f, v -> key(vk)), Look.lp(this, -2, 40, 0, 0, 0, 6, 0)); }
+        row.addView(smallKey("PrtSc", v -> key(0x2C)), Look.lp(this, -2, 40, 0, 0, 0, 6, 0));
+        HorizontalScrollView hs = new HorizontalScrollView(this);
+        hs.setHorizontalScrollBarEnabled(false);
+        hs.addView(row);
+        LinearLayout wrap = new LinearLayout(this);
+        wrap.setBackgroundColor(Look.c(0x111827));
+        wrap.addView(hs, new LinearLayout.LayoutParams(-1, -2));
+        paintModsLater = true;
+        return wrap;
+    }
+    private boolean paintModsLater;
+
+    // ---------- menu ----------
+    private LinearLayout buildPanel() {
+        LinearLayout p = new LinearLayout(this);
+        p.setOrientation(LinearLayout.VERTICAL);
+        p.setBackgroundColor(0xE6111827);
+        int g = Look.dp(this, 10);
+        p.setPadding(g, g, Look.dp(this, 64), g);
+        info = Look.text(this, "", 13, false, Look.c(0xb8c4e0));
+        p.addView(info, Look.lp(this, -2, -2, 0, 4, 0, 0, 8));
+        LinearLayout row = new LinearLayout(this);
+        row.addView(item("Keyboard", v -> { togglePanel(); toggleKeyboard(); }));
+        row.addView(item("Keys", v -> { keyBar.setVisibility(keyBar.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE); togglePanel(); }));
+        modeBtn = item(touchpad ? "Touchpad" : "Touch", v -> setMode(!touchpad));
+        row.addView(modeBtn);
+        row.addView(item("Fit", v -> { desk.zoom = 1; desk.panX = desk.panY = 0; desk.invalidate(); togglePanel(); }));
+        row.addView(item("Quality", v -> pickQuality()));
+        row.addView(item("Help", v -> help()));
+        row.addView(item("Disconnect", v -> finish()));
+        HorizontalScrollView hs = new HorizontalScrollView(this);
+        hs.setHorizontalScrollBarEnabled(false);
+        hs.addView(row);
+        p.addView(hs, new LinearLayout.LayoutParams(-1, -2));
+        return p;
+    }
+
+    private Button item(String label, View.OnClickListener on) {
+        Button b = Look.button(this, label, Look.c(0x26304a), Color.WHITE, 0, on);
+        b.setTextSize(15);
+        b.setLayoutParams(Look.lp(this, -2, 44, 0, 0, 0, 8, 0));
+        return b;
+    }
+
+    private void togglePanel() {
+        boolean show = panel.getVisibility() != View.VISIBLE;
+        panel.setVisibility(show ? View.VISIBLE : View.GONE);
+        if (show) showInfo();
+        if (paintModsLater) { paintModsLater = false; paintMods(); }
+    }
+
+    private void showInfo() {
+        if (info == null) return;
+        info.setText(pc.name + (ch != null ? "  ·  " + how + (lagMs >= 0 ? "  ·  " + lagMs + " ms" : "") : "") + "  ·  " + (touchpad ? "Touchpad" : "Touch") + " mode");
+    }
+
+    private void setMode(boolean pad) {
+        touchpad = pad;
+        Store.prefs.edit().putString("mode", pad ? "touchpad" : "touch").apply();
+        modeBtn.setText(pad ? "Touchpad" : "Touch");
+        showInfo();
+        Store.say(pad ? "Touchpad: slide to move the pointer, tap to click" : "Touch: tap where you want to click");
+    }
+
+    private void pickQuality() {
+        String[] names = {"Auto (follows the connection)", "High", "Balanced", "Low (slow connections)"};
+        String[] keysQ = {"auto", "high", "balanced", "low"};
+        new AlertDialog.Builder(this).setTitle("Picture quality").setSingleChoiceItems(names, quality(), (d, w) -> {
+            Store.prefs.edit().putString("quality", keysQ[w]).apply();
+            post(new Proto.W(Proto.SETTINGS).u8(w).u16(1920).done());
+            d.dismiss();
+        }).show();
+    }
+
+    private void help() {
+        new AlertDialog.Builder(this).setTitle("Using PocketDesk").setMessage(
+                "Touch mode\n• Tap: click there\n• Touch and hold: right-click\n• Touch, hold, then move: drag (select text, move windows)\n• Slide one finger: move the pointer\n\n"
+                + "Touchpad mode\n• Slide: move the pointer\n• Tap: click\n• Tap, then touch again and move: drag\n\n"
+                + "Both\n• Two fingers up or down: scroll\n• Two-finger tap: right-click\n• Pinch: zoom in and out\n• Keyboard and Keys: type, and Ctrl, Alt, Win, arrows, F-keys")
+                .setPositiveButton("OK", null).show();
+    }
+
+    @Override protected void onDestroy() { out.shutdownNow(); super.onDestroy(); }
+}
