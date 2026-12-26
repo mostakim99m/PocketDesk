@@ -2,6 +2,8 @@
 
 Control your Windows PC from your Android phone: see its screen live, tap and drag, type, scroll and zoom. Works on the same Wi-Fi, and from anywhere with Tailscale. No account and no server in between.
 
+<p align="center"><img src="docs/pc.png" alt="PocketDesk on the PC" width="380"></p>
+
 ## Download
 
 Get the newest files from **[Releases](../../releases/latest)**:
