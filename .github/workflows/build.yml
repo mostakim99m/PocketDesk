@@ -97,6 +97,23 @@ jobs:
           Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue
           if (Test-Path "$dir\crash.log") { Get-Content "$dir\crash.log"; Write-Error "crash.log was written"; exit 1 }
           if ($code -ne 0) { exit 1 }
+          # TEMP: the PC window, as pictures in the log
+          Add-Type -AssemblyName System.Drawing
+          Add-Type -Namespace W -Name U -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll")] public static extern void mouse_event(int f, int x, int y, int d, int e);'
+          function Shot($name) {
+            Start-Sleep -Milliseconds 1200
+            $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+            $g = [System.Drawing.Graphics]::FromImage($bmp); $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size); $g.Dispose()
+            $ms = New-Object IO.MemoryStream; $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
+            "SHOT_$name " + [Convert]::ToBase64String($ms.ToArray())
+          }
+          $app = Start-Process pc\out\PocketDesk.exe -PassThru; Start-Sleep 4; Shot "main"
+          $app.Refresh(); $h = $app.MainWindowHandle
+          Add-Type -Namespace W -Name R -MemberDefinition '[StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, Rt, B; } [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h, out RECT r); [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr h, ref System.Drawing.Point p);' -ReferencedAssemblies System.Drawing
+          $pt = New-Object System.Drawing.Point 210, 267; [W.R]::ClientToScreen($h, [ref]$pt) | Out-Null
+          [W.U]::SetCursorPos($pt.X, $pt.Y); [W.U]::mouse_event(2,0,0,0,0); [W.U]::mouse_event(4,0,0,0,0); Shot "pair"
+          Stop-Process -Id $app.Id -Force
           # a small copy of the first picture, in the log, to look at
           Add-Type -AssemblyName System.Drawing
           $img = [System.Drawing.Image]::FromFile((Resolve-Path ci-out\first-frame.jpg))
@@ -122,6 +139,49 @@ jobs:
             dist/PocketDesk-Setup-*.exe
             dist/PocketDesk-Portable-*.zip
           if-no-files-found: error
+
+  emulator:   # TEMP: pictures of the phone screens in the log
+    needs: [android]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: apk, path: apk }
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Script
+        run: |
+          cat > shots.sh <<'SH'
+          set -x
+          shot() { sleep 3; echo "SHOT_$1 $(adb exec-out screencap -p | base64 -w0)"; }
+          adb root; sleep 3
+          adb install -r apk/*.apk
+          P=com.pocketdesk.app
+          adb shell am start -n $P/.MainActivity; shot empty
+          adb shell am start -n $P/.SettingsActivity; shot settings
+          adb shell am force-stop $P
+          U=$(adb shell stat -c %u /data/data/$P | tr -d '\r')
+          printf '%s' "<?xml version='1.0' encoding='utf-8' standalone='yes' ?><map><string name=\"device\">AAAAAAAAAAAAAAAAAAAAAA==</string><string name=\"pcs\">[{&quot;id&quot;:&quot;c1c1c1c1&quot;,&quot;name&quot;:&quot;OFFICE-PC&quot;,&quot;key&quot;:&quot;AAAA&quot;,&quot;port&quot;:47290,&quot;last&quot;:0,&quot;addrs&quot;:[&quot;10.0.2.99&quot;]}]</string></map>" > p.xml
+          adb push p.xml /data/data/$P/shared_prefs/pocketdesk.xml
+          adb shell chown $U:$U /data/data/$P/shared_prefs/pocketdesk.xml
+          adb shell am start -n $P/.MainActivity; shot about
+          adb shell input keyevent 4; shot list
+          adb shell am start -n $P/.ViewerActivity --es pc c1c1c1c1; sleep 12; shot viewer
+          adb shell input tap 1020 100; shot menu
+          adb shell am force-stop $P
+          adb shell cmd uimode night yes
+          adb shell am start -n $P/.MainActivity; shot dark
+          adb shell am start -n $P/.PairActivity; shot pair
+          SH
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 30
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          script: bash shots.sh
 
   release:
     needs: [android, windows]
