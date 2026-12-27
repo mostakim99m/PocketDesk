@@ -72,7 +72,7 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
         getWindow().setNavigationBarColor(Color.BLACK);
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE | WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN);
 
-        FrameLayout root = new FrameLayout(this);
+        root = new FrameLayout(this);
         root.setBackgroundColor(Color.BLACK);
         desk = new DeskView(this);
         desk.setOnTouchListener((v, e) -> { touch(e); return true; });
@@ -146,10 +146,7 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
         setContentView(root);
         immersive();
         root.getViewTreeObserver().addOnGlobalLayoutListener(() -> {
-            Rect r = new Rect();
-            root.getWindowVisibleDisplayFrame(r);
-            int kb = root.getRootView().getHeight() - r.bottom;
-            if (kb < root.getRootView().getHeight() / 7) kb = 0;   // just the navigation bar
+            int kb = kbHeight();
             if (col.getPaddingBottom() != kb) { col.setPadding(0, 0, 0, kb); desk.post(() -> { desk.clampPan(); desk.follow(); desk.invalidate(); }); }
             boolean open = kb > 0;
             if (open != imeShown) { imeShown = open; paintItems(); }   // closed with the phone's own button too
@@ -506,6 +503,15 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
         paintItems();
     }
     private boolean imeShown;
+    private FrameLayout root;
+
+    /** The phone keyboard's height now (0: closed), from the part of the window it leaves visible. */
+    private int kbHeight() {
+        Rect r = new Rect();
+        root.getWindowVisibleDisplayFrame(r);
+        int kb = root.getRootView().getHeight() - r.bottom;
+        return kb < root.getRootView().getHeight() / 7 ? 0 : kb;   // smaller: just the navigation bar
+    }
 
     private Button smallKey(String label, View.OnClickListener on) {
         Button b = Look.button(this, label, Look.c(0x26304a), Color.WHITE, 0, on);
@@ -615,7 +621,12 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
         boolean show = panel.getVisibility() != View.VISIBLE;
         panel.setVisibility(show ? View.VISIBLE : View.GONE);
         handle.setVisibility(show ? View.GONE : View.VISIBLE);
-        if (show) { showInfo(); paintItems(); }
+        if (show) {
+            // the Keyboard button shows whether the keyboard is open right now, not what was last noted
+            imeShown = kbHeight() > 0;
+            showInfo(); paintItems();
+            panel.postDelayed(() -> { boolean open = kbHeight() > 0; if (open != imeShown) { imeShown = open; paintItems(); } }, 300);
+        }
         if (paintModsLater) { paintModsLater = false; paintMods(); }
     }
 
