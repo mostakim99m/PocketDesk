@@ -92,7 +92,6 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit 1 }
           $jp = Start-Process java -ArgumentList '-cp', 'ci-out\classes', 'com.pocketdesk.app.PhoneTest', 'c1c1c1c1', $dev, ([Convert]::ToBase64String($key)), '47290', 'ci-out' -NoNewWindow -PassThru -RedirectStandardOutput ci-out\phone.txt
           # while the phone has the privacy screen on: the cover must really show on the PC (opaque, full screen)
-          Start-Sleep -Seconds 6
           Add-Type -Namespace W -Name C -MemberDefinition @'
           public delegate bool P(System.IntPtr h, System.IntPtr l);
           [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool EnumWindows(P p, System.IntPtr l);
@@ -113,8 +112,9 @@ jobs:
             }
             $true }
           # look again for a few seconds if it is not there yet (a slow machine), and say when it was seen
-          # (java can take a while to start on a busy runner: two failed runs had not even connected yet)
-          for ($try = 0; $try -lt 40 -and $covers -lt 1 -and -not $jp.HasExited; $try++) { if ($try) { Start-Sleep -Milliseconds 500 }; [W.C]::EnumWindows($cb, [IntPtr]::Zero) | Out-Null }
+          # looked for from the start until the pretend phone is done: a quick run had already finished (and the
+          # cover was gone) when the windows used to be looked at after a fixed 6 s wait
+          for ($try = 0; $try -lt 200 -and $covers -lt 1 -and -not $jp.HasExited; $try++) { if ($try) { Start-Sleep -Milliseconds 150 }; [W.C]::EnumWindows($cb, [IntPtr]::Zero) | Out-Null }
           "cover looked for $try time(s)"
           $jp.WaitForExit(); Get-Content ci-out\phone.txt
           $code = $jp.ExitCode
