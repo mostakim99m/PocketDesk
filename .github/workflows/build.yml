@@ -108,13 +108,16 @@ jobs:
               $r = New-Object int[] 4; [W.C]::GetWindowRect($h, $r) | Out-Null
               $k = 0; $a = [byte]0; $f = 0
               $layered = [W.C]::GetLayeredWindowAttributes($h, [ref]$k, [ref]$a, [ref]$f)
+              "app window {0}x{1} at {2},{3}" -f ($r[2]-$r[0]), ($r[3]-$r[1]), $r[0], $r[1] | Write-Host
               if ($r[2] - $r[0] -ge 1000) { "window {0}x{1} layered={2} alpha={3}" -f ($r[2]-$r[0]), ($r[3]-$r[1]), $layered, $a | Write-Host; if ($layered -and $a -eq 255) { $script:covers++ } }
             }
             $true }
           [W.C]::EnumWindows($cb, [IntPtr]::Zero) | Out-Null
           $jp.WaitForExit(); Get-Content ci-out\phone.txt
           $code = $jp.ExitCode
-          if ($covers -lt 1) { Write-Error "the privacy cover is not showing on the PC"; exit 1 }
+          if ($covers -lt 1) {
+            if (Test-Path "$dir\crash.log") { Get-Content "$dir\crash.log" }
+            Write-Error "the privacy cover is not showing on the PC"; exit 1 }
           "privacy cover showing: $covers"
           Add-Type -AssemblyName System.Windows.Forms
           "Pointer on the PC now: " + [System.Windows.Forms.Cursor]::Position
