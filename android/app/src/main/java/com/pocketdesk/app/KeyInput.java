@@ -80,4 +80,11 @@ final class KeyInput extends View {
     }
 
     void reset() { composing = ""; }
+
+    /** Called when the keyboard is put away with the back / down arrow. */
+    Runnable onHidden;
+    @Override public boolean onKeyPreIme(int code, KeyEvent e) {
+        if (code == KeyEvent.KEYCODE_BACK && e.getAction() == KeyEvent.ACTION_UP && onHidden != null) onHidden.run();
+        return super.onKeyPreIme(code, e);
+    }
 }

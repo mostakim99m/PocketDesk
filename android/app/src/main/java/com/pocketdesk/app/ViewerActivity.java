@@ -85,6 +85,7 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
         root.addView(col, new FrameLayout.LayoutParams(-1, -1));
 
         keys = new KeyInput(this, this);
+        keys.onHidden = () -> { if (imeShown) { imeShown = false; paintItems(); } };   // put away with the arrow
         root.addView(keys, new FrameLayout.LayoutParams(1, 1));
 
         LinearLayout mid = new LinearLayout(this);
@@ -521,6 +522,14 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
         for (int i = 0; i < 4; i++) {
             final int k = i;
             modBtns[i] = smallKey(modNames[i], v -> { mods[k] = !mods[k]; paintMods(); });
+            if (i == 3) {
+                // Win: a tap opens Start; touch and hold keeps it down for the next key (Win+R, Win+E …)
+                modBtns[i].setOnClickListener(v -> {
+                    if (mods[3]) { mods[3] = false; paintMods(); }
+                    else combo(0x5B);
+                });
+                modBtns[i].setOnLongClickListener(v -> { mods[3] = true; paintMods(); return true; });
+            }
             row.addView(modBtns[i], Look.lp(this, -2, 40, 0, 0, 0, 6, 0));
         }
         Object[][] list = {
