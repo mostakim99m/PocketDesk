@@ -153,6 +153,7 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
         if (Build.VERSION.SDK_INT >= 30) root.post(new Runnable() { @Override public void run() { syncIme(); if (!isFinishing()) root.postDelayed(this, 600); } });
         root.getViewTreeObserver().addOnGlobalLayoutListener(() -> {
             int kb = coverHeight();
+            placeKeys();
             if (col.getPaddingBottom() != kb) { col.setPadding(0, 0, 0, kb); desk.post(() -> { desk.clampPan(); desk.follow(); desk.invalidate(); }); }
             syncIme();
         });
@@ -491,7 +492,7 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
     }
 
     private void paintMods() {
-        for (int i = 0; i < 4; i++) Look.paint(modBtns[i], mods[i] ? Look.fill : Look.c(0x26304a), Color.WHITE, 0);
+        for (int i = 0; i < 4; i++) Look.paint(modBtns[i], mods[i] ? Look.c(0x34508f) : Look.c(0x26304a), mods[i] ? Look.c(0xdbe5ff) : Color.WHITE, 0);
     }
 
     private void toggleKeyboard() {
@@ -663,17 +664,13 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
     /** Buttons that are on look on (keyboard open, keys shown, landscape, sound). */
     private LinearLayout col;
 
-    /** The Keys row sits at the bottom, but at the top while the phone keyboard is open: Gboard's top strip
-     *  (GIF, clipboard, mic) is not counted as keyboard, and it covered the row. At the top it goes below the
-     *  menu when that is open, else below the menu tab. */
+    /** The Keys row sits just above the keyboard, a little higher than the keyboard's own measure: Gboard's top
+     *  strip (GIF, clipboard, mic) is not counted in it and covered the row. A floating keyboard takes no room. */
     private void placeKeys() {
-        if (col == null || keyBar == null) return;
-        boolean top = imeShown;
-        int want = top ? 0 : col.getChildCount() - 1;
-        if (col.indexOfChild(keyBar) != want) { col.removeView(keyBar); col.addView(keyBar, top ? 0 : col.getChildCount()); }
+        if (keyBar == null) return;
         LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) keyBar.getLayoutParams();
-        int m = !top ? 0 : panel != null && panel.getVisibility() == View.VISIBLE ? panel.getHeight() : Look.dp(this, 20);
-        if (lp.topMargin != m) { lp.topMargin = m; keyBar.setLayoutParams(lp); }
+        int m = imeShown && coverHeight() > 0 ? Look.dp(this, 48) : 0;
+        if (lp.bottomMargin != m) { lp.bottomMargin = m; keyBar.setLayoutParams(lp); }
     }
 
     private void paintItems() {
@@ -682,7 +679,7 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
         Object[][] on = {{kbBtn, imeShown}, {keysBtn, keyBar.getVisibility() == View.VISIBLE}, {landBtn, landscape()}};
         for (Object[] o : on) {
             boolean b = (Boolean) o[1];
-            Look.paint((Button) o[0], b ? Look.c(0x2c5fdc) : Look.c(0x26304a), Color.WHITE, 0);
+            Look.paint((Button) o[0], b ? Look.c(0x34508f) : Look.c(0x26304a), b ? Look.c(0xdbe5ff) : Color.WHITE, 0);
         }
     }
 
@@ -693,8 +690,7 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
         if (show) {
             syncIme();
             showInfo(); paintItems();
-            panel.post(this::placeKeys);   // the menu's height is known once it is laid out
-        } else placeKeys();
+        }
         if (paintModsLater) { paintModsLater = false; paintMods(); }
     }
 

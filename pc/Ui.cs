@@ -26,7 +26,7 @@ namespace PocketDesk
             Ink = Hex(Dark ? 0xe8edf9 : 0x111a33); Sub = Hex(Dark ? 0xa3afcc : 0x4a5779); Line = Hex(Dark ? 0x2a3555 : 0xd5ddef);
             Main = Hex(Dark ? 0x8aaeff : 0x2f5bd3); On = Hex(Dark ? 0x0a1640 : 0xffffff); Hero = Hex(Dark ? 0x22408f : 0x2f5bd3);
             Danger = Hex(Dark ? 0xff9d94 : 0xb3261e);
-            Solid = Hex(Dark ? 0x2c5fdc : 0x2f5bd3); OnSolid = Color.White;
+            Solid = Hex(Dark ? 0x24396e : 0x2f5bd3); OnSolid = Dark ? Main : Color.White;   // dark: a dim tint with the light accent, like the other apps
         }
 
         static bool SystemDark()
@@ -150,7 +150,7 @@ namespace PocketDesk
             float h = Look.S(28), w = Look.S(50), y = (Height - h) / 2;
             Look.Fill(g, new RectangleF(1, y, w, h), h / 2, Checked ? Look.Solid : Look.Hex(0x7c869e));
             float d = Look.S(20), pad = Look.S(4);
-            using (var b = new SolidBrush(Color.White)) g.FillEllipse(b, Checked ? w - d - pad + 1 : pad + 1, y + pad, d, d);
+            using (var b = new SolidBrush(Checked ? Look.OnSolid : Color.White)) g.FillEllipse(b, Checked ? w - d - pad + 1 : pad + 1, y + pad, d, d);
             if (Focused && ShowFocusCues) ControlPaint.DrawFocusRectangle(g, ClientRectangle);
         }
     }
