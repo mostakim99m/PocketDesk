@@ -20,6 +20,10 @@ namespace PocketDesk
         [STAThread]
         static void Main(string[] args)
         {
+            AppDomain.CurrentDomain.UnhandledException += (o, e) => Log(e.ExceptionObject as Exception);
+            // the installed version: the service, and the agent it starts in the session with the screen
+            if (Array.IndexOf(args, "-service") >= 0) { Store.Machine = true; System.ServiceProcess.ServiceBase.Run(new PdService()); return; }
+            if (Array.IndexOf(args, "-agent") >= 0) { RunAgent(); return; }
             bool first;
             using (var one = new Mutex(true, "PocketDesk.One", out first))
             using (var show = new EventWaitHandle(false, EventResetMode.AutoReset, "PocketDesk.Show"))
@@ -28,7 +32,6 @@ namespace PocketDesk
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
                 Application.ThreadException += (o, e) => Log(e.Exception);
-                AppDomain.CurrentDomain.UnhandledException += (o, e) => Log(e.ExceptionObject as Exception);
                 using (var g = Graphics.FromHwnd(IntPtr.Zero)) Look.K = g.DpiX / 96f;
                 var store = Store.Load();
                 Look.Load(store.Theme);
@@ -41,7 +44,23 @@ namespace PocketDesk
             }
         }
 
-        static void Log(Exception e)
+        static void RunAgent()
+        {
+            Store.Machine = true;
+            bool first;
+            using (var one = new Mutex(true, "Global\\PocketDesk.Agent", out first))
+            {
+                if (!first) return;
+                var store = Store.Load();
+                var host = new Host(store) { Clip = new Clip(), CtrlAltDel = PdService.AskForSas };
+                host.Start();
+                new UiPipe(host, store).Start();
+                Thread.Sleep(Timeout.Infinite);
+                GC.KeepAlive(one);
+            }
+        }
+
+        public static void Log(Exception e)
         {
             try { System.IO.Directory.CreateDirectory(Store.Dir); System.IO.File.AppendAllText(System.IO.Path.Combine(Store.Dir, "crash.log"), DateTime.Now + "  " + e + "\r\n\r\n"); } catch (Exception) { }
         }
@@ -50,7 +69,7 @@ namespace PocketDesk
     public sealed class MainForm : Form
     {
         readonly Store store;
-        readonly Host host;
+        readonly IHost host;
         readonly NotifyIcon tray = new NotifyIcon();
         readonly Panel page = new Smooth();
         readonly Timer pairTimer = new Timer { Interval = 1000 };
@@ -63,7 +82,15 @@ namespace PocketDesk
         public MainForm(Store s)
         {
             store = s;
-            host = new Host(s);
+            // installed: the service's agent talks to phones (lock screen too); portable: this program does
+            host = PdService.Installed() ? (IHost)new RemoteHost() : new LocalHost(s);
+            if (host.Installed && s.Devices.Count > 0)
+            {
+                // phones paired before the service: handed to the agent (RemoteHost), and kept out of this file
+                try { System.IO.File.Copy(System.IO.Path.Combine(Store.UserDir, "settings.json"), RemoteHost.ImportFile, true); } catch (Exception) { }
+                lock (Store.Lock) s.Devices.Clear();
+                s.Save();
+            }
             Text = "PocketDesk"; AutoScaleMode = AutoScaleMode.None;
             FormBorderStyle = FormBorderStyle.FixedSingle; MaximizeBox = false;
             ClientSize = new Size(Look.S(420), Look.S(640));
@@ -102,17 +129,22 @@ namespace PocketDesk
             {
                 phone = n; how = w;
                 tray.Text = "PocketDesk: " + n + " connected";
-                if (store.ShowBar) { if (bar != null) bar.Close(); bar = new Bar(n, () => host.Kick("Disconnected on the PC")); bar.Show(); }
+                if (store.ShowBar) { if (bar != null) bar.Close(); bar = new Bar(n); bar.Show(); }
                 Build();
             });
             host.Disconnected += why => Ui(() =>
             {
+                if (phone == null) return;
                 phone = null;
                 tray.Text = "PocketDesk";
                 if (bar != null) { bar.Close(); bar = null; }
                 Build();
             });
-            host.DevicesChanged += () => Ui(() => { if (pairing) { pairing = false; pairTimer.Stop(); } Build(); Toast.Pop("Phone added", "You can now connect from it.", Look.Hero); });
+            host.DevicesChanged += () => Ui(() =>
+            {
+                if (pairing) { pairing = false; pairTimer.Stop(); Toast.Pop("Phone added", "You can now connect from it.", Look.Hero); }
+                Build();
+            });
             host.Problem += m => Ui(() => Toast.Pop("PocketDesk cannot listen", m, Look.Hex(0xb3261e)));
             pairTimer.Tick += delegate { if (DateTime.UtcNow > pairEnds) StopPair(); else if (countdown != null && !countdown.IsDisposed) countdown.Text = CountdownText(); };
             host.Start();
@@ -171,6 +203,7 @@ namespace PocketDesk
         void StartPair()
         {
             string code = host.StartPairing();
+            if (string.IsNullOrEmpty(code)) { Toast.Pop("PocketDesk is starting", "Try again in a moment.", Look.Hero); return; }
             pairing = true; pairEnds = DateTime.UtcNow.AddMinutes(5); pairCode = code;
             pairTimer.Start();
             Build();
@@ -220,7 +253,7 @@ namespace PocketDesk
                 dis.Click += delegate { host.Kick("Disconnected on the PC"); };
                 head.Controls.Add(dis);
             }
-            else Say(head, Environment.MachineName, 14, false, 20, 76, 340, 22, lo);
+            else Say(head, Environment.MachineName + (host.Installed ? "  ·  lock screen and UAC too" : ""), 14, false, 20, 76, 350, 22, lo);
             Round(head, 18);
             page.Controls.Add(head);
             int y = head.Bottom + Look.S(18);
@@ -251,7 +284,7 @@ namespace PocketDesk
         {
             Say(page, "Phones", 16, true, 20, y / Look.K, 200, 26, Look.Ink);
             y += Look.S(32);
-            List<Device> list; lock (Store.Lock) list = store.Devices.ToList();
+            List<Device> list = host.Devices();
             var card = new Panel { BackColor = Look.Card };
             int rows = Math.Max(1, list.Count);
             card.SetBounds(Look.S(16), y, Look.S(388), Look.S(rows * 60 + 68));
@@ -273,8 +306,7 @@ namespace PocketDesk
                 rm.Click += delegate
                 {
                     if (!AskForm.Ask(this, "Remove " + dev.Name + "?", "It can no longer connect until you add it again.", "Remove", true)) return;
-                    lock (Store.Lock) store.Devices.RemoveAll(x => x.Id == dev.Id);
-                    store.Save();
+                    host.Remove(dev.Id);
                     if (phone == dev.Name) host.Kick("This phone was removed on the PC");
                     Build();
                 };
@@ -343,35 +375,34 @@ namespace PocketDesk
         }
     }
 
-    /// The bar at the top of the screen while a phone is connected. It is left out of the picture the phone sees.
+    /// A small sign at the top of the screen while a phone is connected. Clicks go through it to what is under it,
+    /// and the phone does not see it, so it is never in the way. Disconnect from the tray icon or the window.
     public sealed class Bar : Form
     {
         [DllImport("user32.dll")] static extern bool SetWindowDisplayAffinity(IntPtr h, uint a);
         readonly string text;
 
-        public Bar(string phone, Action disconnect)
+        public Bar(string phone)
         {
             text = phone + " is connected";
             FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false; TopMost = true; StartPosition = FormStartPosition.Manual;
             BackColor = Look.Hex(0x22408f); DoubleBuffered = true; AutoScaleMode = AutoScaleMode.None;
-            Size = new Size(Look.S(380), Look.S(40));
+            Opacity = 0.88;
+            using (var g = CreateGraphics()) Size = new Size(Math.Min(Look.S(360), TextRenderer.MeasureText(g, text, Look.F(13, true)).Width + Look.S(44)), Look.S(28));
             var a = Screen.PrimaryScreen.Bounds;
-            Location = new Point(a.X + (a.Width - Width) / 2, a.Y + Look.S(6));
-            using (var p = Look.Round(new RectangleF(0, 0, Width, Height), Look.S(20))) Region = new Region(p);
-            var b = new Btn("Disconnect", 13, true) { Face = Color.White, ForeColor = Look.Hex(0x1b3a8f), Radius = 14, Under = BackColor };
-            b.SetBounds(Width - Look.S(116), Look.S(6), Look.S(108), Look.S(28));
-            b.Click += delegate { disconnect(); };
-            Controls.Add(b);
+            Location = new Point(a.X + (a.Width - Width) / 2, a.Y + Look.S(2));
+            using (var p = Look.Round(new RectangleF(0, 0, Width, Height), Look.S(14))) Region = new Region(p);
         }
 
         protected override bool ShowWithoutActivation { get { return true; } }
-        protected override CreateParams CreateParams { get { var p = base.CreateParams; p.ExStyle |= 0x08000000 | 0x80; return p; } }
+        // no focus, not in Alt+Tab, and transparent to the mouse
+        protected override CreateParams CreateParams { get { var p = base.CreateParams; p.ExStyle |= 0x08000000 | 0x80 | 0x20 | 0x80000; return p; } }
         protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); try { SetWindowDisplayAffinity(Handle, 0x11); } catch (Exception) { } }
         protected override void OnPaint(PaintEventArgs e)
         {
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            using (var dot = new SolidBrush(Look.Hex(0x7dffb0))) e.Graphics.FillEllipse(dot, Look.S(16), Look.S(15), Look.S(10), Look.S(10));
-            Look.Text(e.Graphics, text, Look.F(14, true), new Rectangle(Look.S(34), 0, Width - Look.S(160), Height), Color.White, TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine);
+            using (var dot = new SolidBrush(Look.Hex(0x7dffb0))) e.Graphics.FillEllipse(dot, Look.S(12), Look.S(10), Look.S(8), Look.S(8));
+            Look.Text(e.Graphics, text, Look.F(13, true), new Rectangle(Look.S(26), 0, Width - Look.S(32), Height), Color.White, TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine);
         }
     }
 }

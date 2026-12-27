@@ -115,6 +115,46 @@ jobs:
           $vi = @($v.Split('.')) + @('0','0','0','0') | Select-Object -First 4
           & $makensis /V2 "/DVERSION=$v" "/DVIVERSION=$($vi -join '.')" installer\pocketdesk.nsi
           if ($LASTEXITCODE -ne 0) { exit 1 }
+      # The installed version: the service starts the agent as SYSTEM in the session with the screen.
+      # The pretend phone connects to it, then again with the screen locked.
+      - name: Test the installed version
+        shell: pwsh
+        run: |
+          $v = (Get-Content VERSION -Raw).Trim()
+          Add-Type -AssemblyName System.Security
+          $key = New-Object byte[] 32; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($key)
+          $dev = -join ((1..16) | ForEach-Object { '{0:x2}' -f (Get-Random -Max 256) })
+          $prot = [Security.Cryptography.ProtectedData]::Protect($key, $null, 'LocalMachine')
+          $dir = "$env:ProgramData\PocketDesk"; New-Item -ItemType Directory -Force $dir | Out-Null
+          @{ PcId = 'c2c2c2c2'; Theme = 'system'; Port = 47290; ShowBar = $true; Started = $true;
+             Devices = @(@{ Id = $dev; Name = 'CI Phone'; Key = [Convert]::ToBase64String($prot); Added = 0; LastSeen = 0 }) } |
+             ConvertTo-Json -Depth 4 | Set-Content "$dir\settings.json" -Encoding UTF8
+          Start-Process "dist\PocketDesk-Setup-$v.exe" -ArgumentList '/S' -Wait
+          Start-Sleep -Seconds 8
+          Get-Service PocketDesk | Format-List Name, Status, StartType
+          Get-CimInstance Win32_Process -Filter "Name='PocketDesk.exe'" | Format-Table ProcessId, SessionId, CommandLine -AutoSize
+          New-Item -ItemType Directory -Force ci-out2, ci-out3 | Out-Null
+          java -cp ci-out\classes com.pocketdesk.app.PhoneTest c2c2c2c2 $dev ([Convert]::ToBase64String($key)) 47290 ci-out2
+          $code = $LASTEXITCODE
+          "--- with the screen locked ---"
+          rundll32.exe user32.dll,LockWorkStation
+          Start-Sleep -Seconds 4
+          java -cp ci-out\classes com.pocketdesk.app.PhoneTest c2c2c2c2 $dev ([Convert]::ToBase64String($key)) 47290 ci-out3
+          $lock = $LASTEXITCODE
+          if (Test-Path "$dir\crash.log") { Get-Content "$dir\crash.log" }
+          Add-Type -AssemblyName System.Drawing
+          foreach ($f in @('ci-out2', 'ci-out3')) {
+            if (-not (Test-Path "$f\first-frame.jpg")) { continue }
+            $img = [System.Drawing.Image]::FromFile((Resolve-Path "$f\first-frame.jpg"))
+            $small = New-Object System.Drawing.Bitmap $img, 480, ([int](480 * $img.Height / $img.Width))
+            $ms = New-Object IO.MemoryStream; $small.Save($ms, [System.Drawing.Imaging.ImageFormat]::Jpeg)
+            "FRAME_$f " + [Convert]::ToBase64String($ms.ToArray())
+          }
+          Start-Process "$env:ProgramFiles\PocketDesk\Uninstall PocketDesk.exe" -ArgumentList '/S', "_?=$env:ProgramFiles\PocketDesk" -Wait
+          Start-Sleep -Seconds 2
+          if (Get-Service PocketDesk -ErrorAction SilentlyContinue) { Write-Error "the uninstaller left the service"; exit 1 }
+          if ($code -ne 0) { Write-Error "the installed version did not work"; exit 1 }
+          if ($lock -ne 0) { Write-Error "nothing came through with the screen locked"; exit 1 }
       - uses: actions/upload-artifact@v4
         with:
           name: windows

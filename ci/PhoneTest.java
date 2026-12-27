@@ -25,7 +25,8 @@ public class PhoneTest {
         Socket s = Proto.open(a[0], Arrays.asList("10.255.255.1", "127.0.0.1"), port, found, 8000);
         Proto.Channel ch = Proto.handshake(s, dev, key, false, "CI Phone");
         System.out.println("connected in " + (System.currentTimeMillis() - t0) + " ms via " + found);
-        ch.send(new Proto.W(Proto.SETTINGS).u8(0).u16(1920).done());
+        ch.send(new Proto.W(Proto.SETTINGS).u8(0).u16(1920).u8(0).done());
+        ch.send(new Proto.W(Proto.CLIP_FROM_PHONE).str("from the phone").done());
         int frames = 0, rects = 0, info = 0, cursor = 0, shapes = 0; long bytes = 0; int fw = 0, fh = 0;
         boolean saved = false, moved = false, typed = false;
         long end = System.currentTimeMillis() + 12000;
@@ -35,7 +36,7 @@ public class PhoneTest {
             switch (m[0]) {
                 case Proto.INFO:
                     info++; fw = Proto.u16(m, 5); fh = Proto.u16(m, 7);
-                    System.out.println("info: screen " + Proto.u16(m, 1) + "x" + Proto.u16(m, 3) + ", picture " + fw + "x" + fh + ", pc " + new String(m, 9, m.length - 9, "UTF-8"));
+                    System.out.println("info: screen " + Proto.u16(m, 1) + "x" + Proto.u16(m, 3) + ", picture " + fw + "x" + fh + ", monitor " + (m[9] + 1) + " of " + m[10] + ", pc " + new String(m, 11, m.length - 11, "UTF-8"));
                     break;
                 case Proto.FRAME: {
                     frames++; bytes += m.length;
@@ -64,6 +65,8 @@ public class PhoneTest {
                 }
                 case Proto.CURSOR_POS: cursor++; if (moved && cursor > 0) System.out.println("pointer at " + Proto.u16(m, 1) + "," + Proto.u16(m, 3)); break;
                 case Proto.CURSOR_SHAPE: shapes++; break;
+                case Proto.CLIP_TO_PHONE: System.out.println("clipboard from the PC: " + new String(m, 1, m.length - 1, "UTF-8")); break;
+                case Proto.NOTE: System.out.println("note: " + new String(m, 1, m.length - 1, "UTF-8")); break;
                 case Proto.BYE: fail("PC said bye: " + new String(m, 1, m.length - 1, "UTF-8"));
             }
         }

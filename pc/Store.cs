@@ -13,13 +13,14 @@ namespace PocketDesk
 
         public byte[] KeyBytes()
         {
-            try { return ProtectedData.Unprotect(Convert.FromBase64String(Key), null, DataProtectionScope.CurrentUser); }
+            try { return ProtectedData.Unprotect(Convert.FromBase64String(Key), null, Store.Machine ? DataProtectionScope.LocalMachine : DataProtectionScope.CurrentUser); }
             catch (Exception) { return null; }
         }
-        public void SetKey(byte[] k) { Key = Convert.ToBase64String(ProtectedData.Protect(k, null, DataProtectionScope.CurrentUser)); }
+        public void SetKey(byte[] k) { Key = Convert.ToBase64String(ProtectedData.Protect(k, null, Store.Machine ? DataProtectionScope.LocalMachine : DataProtectionScope.CurrentUser)); }
     }
 
-    /// Settings and paired phones in %AppData%\PocketDesk\settings.json.
+    /// Settings and paired phones: %AppData%\PocketDesk\settings.json for the portable version, or
+    /// %ProgramData%\PocketDesk\settings.json (only SYSTEM and administrators can open it) for the service's agent.
     public sealed class Store
     {
         public string PcId = "", Theme = "system";
@@ -27,7 +28,10 @@ namespace PocketDesk
         public bool ShowBar = true, Started;   // Started: has run once (Start with Windows is turned on then)
         public List<Device> Devices = new List<Device>();
 
-        [ScriptIgnore] public static string Dir { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "PocketDesk"); } }
+        [ScriptIgnore] public static bool Machine;
+        [ScriptIgnore] public static string UserDir { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "PocketDesk"); } }
+        [ScriptIgnore] public static string MachineDir { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "PocketDesk"); } }
+        [ScriptIgnore] public static string Dir { get { return Machine ? MachineDir : UserDir; } }
         [ScriptIgnore] static string File0 { get { return Path.Combine(Dir, "settings.json"); } }
         static readonly object gate = new object();
         [ScriptIgnore] public static object Lock { get { return gate; } }
@@ -50,12 +54,30 @@ namespace PocketDesk
                 try
                 {
                     Directory.CreateDirectory(Dir);
+                    if (Machine) Lockdown(Dir);
                     string tmp = File0 + ".tmp";
                     File.WriteAllText(tmp, new JavaScriptSerializer().Serialize(this));
                     if (File.Exists(File0)) File.Replace(tmp, File0, null); else File.Move(tmp, File0);
                 }
                 catch (Exception) { }
             }
+        }
+
+        /// The keys in the agent's file can be read by any program running as this PC's SYSTEM: keep everyone else out.
+        static void Lockdown(string dir)
+        {
+            try
+            {
+                var ds = new System.Security.AccessControl.DirectorySecurity();
+                ds.SetAccessRuleProtection(true, false);
+                foreach (var sid in new[] { System.Security.Principal.WellKnownSidType.LocalSystemSid, System.Security.Principal.WellKnownSidType.BuiltinAdministratorsSid })
+                    ds.AddAccessRule(new System.Security.AccessControl.FileSystemAccessRule(new System.Security.Principal.SecurityIdentifier(sid, null),
+                        System.Security.AccessControl.FileSystemRights.FullControl,
+                        System.Security.AccessControl.InheritanceFlags.ContainerInherit | System.Security.AccessControl.InheritanceFlags.ObjectInherit,
+                        System.Security.AccessControl.PropagationFlags.None, System.Security.AccessControl.AccessControlType.Allow));
+                Directory.SetAccessControl(dir, ds);
+            }
+            catch (Exception) { }
         }
 
         public Device Find(string id) { lock (gate) return Devices.Find(d => d.Id == id); }

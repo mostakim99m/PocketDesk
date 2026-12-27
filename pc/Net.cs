@@ -12,11 +12,11 @@ using System.Threading;
 
 namespace PocketDesk
 {
-    /// Message types (first byte). PC to phone: 1-9 and 21; phone to PC: 10-20 and 22.
+    /// Message types (first byte). PC to phone: 1-9 and 21; phone to PC: 10-20, 22 and 23.
     public static class Kind
     {
-        public const byte Info = 1, Frame = 2, CursorPos = 3, CursorShape = 4, Pong = 5, Bye = 6, Paired = 21;
-        public const byte Ack = 10, MoveAbs = 11, Button = 12, Wheel = 13, Key = 14, Text = 15, Settings = 16, Ping = 17, MoveRel = 19, Hello = 20, Refresh = 22;
+        public const byte Info = 1, Frame = 2, CursorPos = 3, CursorShape = 4, Pong = 5, Bye = 6, ClipToPhone = 7, Note = 8, Paired = 21;
+        public const byte Ack = 10, MoveAbs = 11, Button = 12, Wheel = 13, Key = 14, Text = 15, Settings = 16, Ping = 17, Action = 18, MoveRel = 19, Hello = 20, Refresh = 22, ClipFromPhone = 23;
     }
 
     /// Little-endian message writer.
@@ -78,14 +78,21 @@ namespace PocketDesk
         public event Action<string> Disconnected;        // why
         public event Action DevicesChanged;
         public event Action<string> Problem;
+        /// The PC's clipboard (text), shared with the phone while it is connected.
+        public Clip Clip;
+        /// Sends Ctrl+Alt+Del; returns null, or why it could not. Only the installed version (the service) can.
+        public Func<string> CtrlAltDel;
 
         public Host(Store s) { store = s; }
+
+        void ClipChanged(string t) { var c = current; if (c != null && c.Alive) c.Send(new Msg(Kind.ClipToPhone).Str(t).Done()); }
 
         public bool Busy { get { var c = current; return c != null && c.Alive; } }
         public string PcName { get { return Environment.MachineName; } }
 
         public void Start()
         {
+            if (Clip != null) { Clip.Changed += ClipChanged; Clip.Start(); }
             try
             {
                 listener = new TcpListener(IPAddress.Any, store.Port);
@@ -233,13 +240,14 @@ namespace PocketDesk
         public bool Alive { get { return alive; } }
 
         // what the phone asked for
-        volatile int quality = 0, maxW = 1920;
+        volatile int quality = 0, maxW = 1920, monitor = 0;
         volatile bool rebuild = true, refresh;
         // in-flight frames, for pacing to the connection's speed
         readonly object flight = new object();
         readonly Dictionary<long, long> sent = new Dictionary<long, long>();
         double lag = 60;
-        volatile int frameW = 1, frameH = 1, screenW = 1, screenH = 1;
+        // the monitor shown (virtual-screen pixels) and the picture's size
+        volatile int frameW = 1, frameH = 1, monX, monY, monW = 1, monH = 1;
         long lastHeard = Environment.TickCount, lastInput;
 
         public Session(TcpClient c, Channel channel, string name, Host h) { tcp = c; ch = channel; Name = name; host = h; }
@@ -252,10 +260,13 @@ namespace PocketDesk
             try { tcp.Close(); } catch (Exception) { }
         }
 
+        public void Send(byte[] m) { try { ch.Send(m); } catch (Exception) { } }
+
         public void Run()
         {
             var t = new Thread(Stream) { IsBackground = true, Name = "screen" };
-            t.Start();
+            var p = new Thread(PointerLoop) { IsBackground = true, Name = "pointer" };
+            t.Start(); p.Start();
             try
             {
                 while (alive)
@@ -268,17 +279,22 @@ namespace PocketDesk
             catch (Exception) { if (alive) Why = "The phone went away"; }
             alive = false;
             try { tcp.Close(); } catch (Exception) { }
-            t.Join(2000);
+            t.Join(2000); p.Join(1000);
         }
 
         static int U16(byte[] m, int o) { return m[o] | m[o + 1] << 8; }
         static int I16(byte[] m, int o) { return (short)(m[o] | m[o + 1] << 8); }
         static long U32(byte[] m, int o) { return (long)(uint)(m[o] | m[o + 1] << 8 | m[o + 2] << 16 | m[o + 3] << 24); }
 
+        System.Drawing.Rectangle Mon { get { return new System.Drawing.Rectangle(monX, monY, monW, monH); } }
+
         void Handle(byte[] m)
         {
             if (m.Length == 0) return;
-            switch (m[0])
+            byte k = m[0];
+            // input goes to the desktop in front: the lock screen and UAC too, when running as the service
+            if (k >= Kind.MoveAbs && k <= Kind.Text || k == Kind.MoveRel) Desk.Follow();
+            switch (k)
             {
                 case Kind.Ack:
                     if (m.Length < 5) return;
@@ -292,11 +308,11 @@ namespace PocketDesk
                     break;
                 case Kind.MoveAbs:
                     if (m.Length < 5) return;
-                    Input.MoveTo((int)((long)U16(m, 1) * screenW / Math.Max(1, frameW)), (int)((long)U16(m, 3) * screenH / Math.Max(1, frameH)), screenW, screenH);
+                    Input.MoveTo(monX + (int)((long)U16(m, 1) * monW / Math.Max(1, frameW)), monY + (int)((long)U16(m, 3) * monH / Math.Max(1, frameH)));
                     Touched(); break;
                 case Kind.MoveRel:
                     if (m.Length < 5) return;
-                    Input.MoveBy(I16(m, 1), I16(m, 3), screenW, screenH); Touched(); break;
+                    Input.MoveBy(I16(m, 1), I16(m, 3), Mon); Touched(); break;
                 case Kind.Button:
                     if (m.Length < 3) return;
                     Input.Button(m[1], m[2] != 0); Touched(); break;
@@ -310,16 +326,63 @@ namespace PocketDesk
                     Input.Text(Encoding.UTF8.GetString(m, 1, m.Length - 1)); Touched(); break;
                 case Kind.Settings:
                     if (m.Length < 4) return;
-                    quality = m[1]; maxW = Math.Max(640, Math.Min(3840, U16(m, 2))); rebuild = true; break;
+                    quality = m[1]; maxW = Math.Max(640, Math.Min(3840, U16(m, 2)));
+                    if (m.Length >= 5 && m[4] != 255) monitor = m[4];
+                    rebuild = true; break;
                 case Kind.Ping:
                     var pong = new byte[m.Length]; Buffer.BlockCopy(m, 0, pong, 0, m.Length); pong[0] = Kind.Pong;
-                    try { ch.Send(pong); } catch (Exception) { }
+                    Send(pong);
                     break;
                 case Kind.Refresh: refresh = true; break;
+                case Kind.ClipFromPhone:
+                    if (host.Clip != null) host.Clip.Set(Encoding.UTF8.GetString(m, 1, m.Length - 1));
+                    break;
+                case Kind.Action:
+                    if (m.Length >= 2 && m[1] == 1)
+                    {
+                        string err = host.CtrlAltDel != null ? host.CtrlAltDel() : "Ctrl+Alt+Del needs the installed version of PocketDesk.";
+                        if (err != null) Send(new Msg(Kind.Note).Str(err).Done());
+                    }
+                    break;
             }
         }
 
         void Touched() { lastInput = Environment.TickCount; }
+
+        // ---------- the pointer: on its own, about 60 times a second, so it moves smoothly ----------
+        void PointerLoop()
+        {
+            long lastHandle = 0; int lastX = int.MinValue, lastY = int.MinValue; bool lastShown = false;
+            while (alive)
+            {
+                Thread.Sleep(16);
+                if (frameW <= 1) continue;
+                int px, py; bool shown; IntPtr ph;
+                if (!Pointer.Read(out px, out py, out shown, out ph)) continue;
+                var r = Mon;
+                if (!r.Contains(px, py)) shown = false;   // on another monitor
+                int fx = (int)((long)(px - r.X) * frameW / r.Width), fy = (int)((long)(py - r.Y) * frameH / r.Height);
+                try
+                {
+                    if (shown && ph != IntPtr.Zero && ph.ToInt64() != lastHandle)
+                    {
+                        lastHandle = ph.ToInt64();
+                        try
+                        {
+                            int hx, hy; byte[] png = Pointer.Picture(ph, out hx, out hy);
+                            ch.Send(new Msg(Kind.CursorShape).U16(hx).U16(hy).Bytes(png).Done());
+                        }
+                        catch (Exception) { }
+                    }
+                    if (fx != lastX || fy != lastY || shown != lastShown)
+                    {
+                        lastX = fx; lastY = fy; lastShown = shown;
+                        ch.Send(new Msg(Kind.CursorPos).U16(Math.Max(0, fx) & 0xffff).U16(Math.Max(0, fy) & 0xffff).U8(shown ? 1 : 0).Done());
+                    }
+                }
+                catch (Exception) { return; }
+            }
+        }
 
         // ---------- the screen ----------
         int q = 70; double level = 1;   // JPEG quality and scale, tuned to the connection when Auto
@@ -327,52 +390,36 @@ namespace PocketDesk
         void Stream()
         {
             Grabber g = null; Differ d = null;
-            long frameNo = 0, lastPtrHandle = 0; int lastPx = int.MinValue, lastPy = int.MinValue; bool lastShown = false;
+            long frameNo = 0;
             int idle = 0, tuneAt = Environment.TickCount;
+            string desk = "";
             try
             {
                 while (alive)
                 {
-                    var bounds = System.Windows.Forms.Screen.PrimaryScreen.Bounds;
-                    if (g == null || rebuild || bounds.Width != screenW || bounds.Height != screenH)
+                    // the lock screen and UAC prompts are other desktops: follow them, and send a whole new picture
+                    string now = Desk.Follow();
+                    if (now != null && now != desk) { desk = now; if (d != null) d.Reset(); }
+
+                    var mons = Monitors.All();
+                    int mi = Math.Min(monitor, mons.Count - 1);
+                    var mr = mons[mi];
+                    if (g == null || rebuild || mr.X != monX || mr.Y != monY || mr.Width != monW || mr.Height != monH)
                     {
                         rebuild = false;
                         if (g != null) g.Dispose();
-                        screenW = bounds.Width; screenH = bounds.Height;
                         int mode = quality;
                         if (mode == 1) { q = 85; level = 1; } else if (mode == 2) { q = 65; level = 1; } else if (mode == 3) { q = 45; level = 0.75; }
-                        double sc = Math.Min(1.0, (double)maxW / screenW) * level;
-                        int fw = Math.Max(320, (int)(screenW * sc)) & ~1, fh = Math.Max(200, (int)(screenH * sc)) & ~1;
-                        if (fw > screenW) fw = screenW; if (fh > screenH) fh = screenH;
-                        g = new Grabber(screenW, screenH, fw, fh);
+                        double sc = Math.Min(1.0, (double)maxW / mr.Width) * level;
+                        int fw = Math.Max(320, (int)(mr.Width * sc)) & ~1, fh = Math.Max(200, (int)(mr.Height * sc)) & ~1;
+                        if (fw > mr.Width) fw = mr.Width; if (fh > mr.Height) fh = mr.Height;
+                        g = new Grabber(mr.X, mr.Y, mr.Width, mr.Height, fw, fh);
                         d = new Differ(fw, fh, g.Stride);
+                        monX = mr.X; monY = mr.Y; monW = mr.Width; monH = mr.Height;
                         frameW = fw; frameH = fh;
-                        ch.Send(new Msg(Kind.Info).U16(screenW).U16(screenH).U16(fw).U16(fh).Str(host.PcName).Done());
-                        lastPtrHandle = 0; lastPx = int.MinValue;
+                        ch.Send(new Msg(Kind.Info).U16(mr.Width).U16(mr.Height).U16(fw).U16(fh).U8(mi).U8(mons.Count).Str(host.PcName).Done());
                     }
                     if (refresh) { refresh = false; d.Reset(); }
-
-                    // pointer: position every round, picture when it changes
-                    int px, py; bool shown; IntPtr ph;
-                    if (Pointer.Read(out px, out py, out shown, out ph))
-                    {
-                        int fx = (int)((long)px * frameW / screenW), fy = (int)((long)py * frameH / screenH);
-                        if (shown && ph.ToInt64() != lastPtrHandle && ph != IntPtr.Zero)
-                        {
-                            lastPtrHandle = ph.ToInt64();
-                            try
-                            {
-                                int hx, hy; byte[] png = Pointer.Picture(ph, out hx, out hy);
-                                ch.Send(new Msg(Kind.CursorShape).U16(hx).U16(hy).Bytes(png).Done());
-                            }
-                            catch (Exception) { }
-                        }
-                        if (fx != lastPx || fy != lastPy || shown != lastShown)
-                        {
-                            lastPx = fx; lastPy = fy; lastShown = shown;
-                            ch.Send(new Msg(Kind.CursorPos).U16(fx & 0xffff).U16(fy & 0xffff).U8(shown ? 1 : 0).Done());
-                        }
-                    }
 
                     // at most two frames on the way: the picture follows the connection's speed, without a queue
                     lock (flight)
@@ -387,6 +434,7 @@ namespace PocketDesk
                         idle++;
                         // quiet screen: look less often, but right away again after the phone's own input
                         Thread.Sleep(idle > 20 && Environment.TickCount - lastInput > 1500 ? 80 : 25);
+                        if (Environment.TickCount - lastHeard > 20000) { Close("The phone stopped answering"); break; }
                         continue;
                     }
                     idle = 0;

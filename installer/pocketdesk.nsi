@@ -50,6 +50,8 @@ FunctionEnd
 
 Section "Install"
   SetShellVarContext all
+  nsExec::Exec 'sc stop PocketDesk'
+  Sleep 1500
   nsExec::Exec 'taskkill /F /IM ${EXE}'
   SetOutPath "$INSTDIR"
   File "..\pc\out\${EXE}"
@@ -60,6 +62,23 @@ Section "Install"
   ; phones connect to this PC: let them through the firewall (only this program, on any network, Tailscale included)
   nsExec::Exec 'netsh advfirewall firewall delete rule name="PocketDesk"'
   nsExec::Exec 'netsh advfirewall firewall add rule name="PocketDesk" dir=in action=allow program="$INSTDIR\${EXE}" enable=yes profile=any'
+
+  ; the service: keeps PocketDesk running for phones, on the lock screen and in UAC prompts too
+  nsExec::Exec 'sc delete PocketDesk'
+  nsExec::Exec 'sc create PocketDesk binPath= "\"$INSTDIR\${EXE}\" -service" start= auto DisplayName= "PocketDesk"'
+  nsExec::Exec 'sc description PocketDesk "Lets your paired phones see and control this PC, the lock screen included."'
+  nsExec::Exec 'sc failure PocketDesk reset= 60 actions= restart/5000/restart/5000/restart/30000'
+  ; Ctrl+Alt+Del from the phone: Windows lets services send it only when this is 1 or 3
+  ReadRegDWORD $0 HKLM "SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System" "SoftwareSASGeneration"
+  IntCmp $0 1 sasok
+  IntCmp $0 3 sasok
+  IntCmp $0 2 0 sasset sasset
+    WriteRegDWORD HKLM "SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System" "SoftwareSASGeneration" 3
+    Goto sasok
+  sasset:
+    WriteRegDWORD HKLM "SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System" "SoftwareSASGeneration" 1
+  sasok:
+  nsExec::Exec 'sc start PocketDesk'
 
   WriteRegStr HKLM "${UNKEY}" "DisplayName" "${APP}"
   WriteRegStr HKLM "${UNKEY}" "DisplayVersion" "${VERSION}"
@@ -73,7 +92,11 @@ SectionEnd
 
 Section "Uninstall"
   SetShellVarContext all
+  nsExec::Exec 'sc stop PocketDesk'
+  Sleep 1500
+  nsExec::Exec 'sc delete PocketDesk'
   nsExec::Exec 'taskkill /F /IM ${EXE}'
+  RMDir /r "$APPDATA\PocketDesk"   ; all-users AppData = ProgramData: the paired phones of the service
   nsExec::Exec 'netsh advfirewall firewall delete rule name="PocketDesk"'
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "PocketDesk"
   Delete "$SMPROGRAMS\${APP}.lnk"

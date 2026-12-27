@@ -20,6 +20,7 @@ final class DeskView extends View {
     float zoom = 1, panX, panY;          // zoom 1 = the whole screen fits
     int curX = -1, curY = -1;             // pointer, in picture pixels
     boolean curShown;
+    long localMoveAt;                    // the finger moved the pointer here: the PC's slightly older position waits
     private Bitmap cursor;
     private int hotX, hotY;
     private final Paint smooth = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);

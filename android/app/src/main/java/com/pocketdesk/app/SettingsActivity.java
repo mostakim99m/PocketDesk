@@ -37,6 +37,7 @@ public class SettingsActivity extends Activity {
 
         choice("Theme", "theme", new String[]{"system", "light", "dark"}, new String[]{"System", "Light", "Dark"}, true);
         choice("Starts in", "mode", new String[]{"touch", "touchpad"}, new String[]{"Touch", "Touchpad"}, false);
+        choice("Share the clipboard", "clipS", new String[]{"on", "off"}, new String[]{"On", "Off"}, false);
         choice("Picture quality", "quality", new String[]{"auto", "high", "balanced", "low"}, new String[]{"Auto", "High", "Medium", "Low"}, false);
 
         LinearLayout g = group();

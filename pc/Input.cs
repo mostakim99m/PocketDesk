@@ -15,25 +15,28 @@ namespace PocketDesk
         [DllImport("user32.dll", SetLastError = true)] static extern uint SendInput(uint n, INPUT[] inputs, int size);
         [DllImport("user32.dll")] static extern bool GetCursorPos(out POINT p);
         [DllImport("user32.dll")] static extern uint MapVirtualKey(uint code, uint type);
+        [DllImport("user32.dll")] static extern int GetSystemMetrics(int i);
 
         const uint MOVE = 0x1, LEFTDOWN = 0x2, LEFTUP = 0x4, RIGHTDOWN = 0x8, RIGHTUP = 0x10, MIDDLEDOWN = 0x20, MIDDLEUP = 0x40,
-                   WHEEL = 0x800, HWHEEL = 0x1000, ABSOLUTE = 0x8000;
+                   WHEEL = 0x800, HWHEEL = 0x1000, VIRTUALDESK = 0x4000, ABSOLUTE = 0x8000;
         const uint KEYUP = 0x2, UNICODE = 0x4, EXTENDED = 0x1;
 
         static void Send(params INPUT[] i) { SendInput((uint)i.Length, i, Marshal.SizeOf(typeof(INPUT))); }
         static INPUT Mouse(int dx, int dy, uint data, uint flags) { var i = new INPUT { type = 0 }; i.u.mi = new MOUSEINPUT { dx = dx, dy = dy, mouseData = data, dwFlags = flags }; return i; }
 
-        /// Moves the pointer to a pixel of the main screen.
-        public static void MoveTo(int x, int y, int screenW, int screenH)
+        /// Moves the pointer to a pixel of the virtual screen (all monitors).
+        public static void MoveTo(int x, int y)
         {
-            x = Math.Max(0, Math.Min(screenW - 1, x)); y = Math.Max(0, Math.Min(screenH - 1, y));
-            Send(Mouse((int)((x * 65535L + screenW / 2) / Math.Max(1, screenW - 1)), (int)((y * 65535L + screenH / 2) / Math.Max(1, screenH - 1)), 0, MOVE | ABSOLUTE));
+            int vx = GetSystemMetrics(76), vy = GetSystemMetrics(77), vw = Math.Max(2, GetSystemMetrics(78)), vh = Math.Max(2, GetSystemMetrics(79));
+            x = Math.Max(vx, Math.Min(vx + vw - 1, x)); y = Math.Max(vy, Math.Min(vy + vh - 1, y));
+            Send(Mouse((int)(((x - vx) * 65535L + vw / 2) / (vw - 1)), (int)(((y - vy) * 65535L + vh / 2) / (vh - 1)), 0, MOVE | ABSOLUTE | VIRTUALDESK));
         }
 
-        public static void MoveBy(int dx, int dy, int screenW, int screenH)
+        /// Moves the pointer by a number of pixels, kept inside one monitor.
+        public static void MoveBy(int dx, int dy, System.Drawing.Rectangle within)
         {
             POINT p; if (!GetCursorPos(out p)) return;
-            MoveTo(p.X + dx, p.Y + dy, screenW, screenH);
+            MoveTo(Math.Max(within.Left, Math.Min(within.Right - 1, p.X + dx)), Math.Max(within.Top, Math.Min(within.Bottom - 1, p.Y + dy)));
         }
 
         public static void Button(int b, bool down)

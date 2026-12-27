@@ -2,6 +2,9 @@ package com.pocketdesk.app;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.graphics.Rect;
 import android.content.Context;
 import android.graphics.Color;
 import android.graphics.PointF;
@@ -42,6 +45,10 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
     private long pingSent;
     private int lagMs = -1;
     private String how = "";
+    private int monitor, monitors = 1;
+    private Button screenBtn;
+    private ClipboardManager clipboard;
+    private String lastClip = "";
     private final boolean[] mods = new boolean[4];   // Ctrl, Alt, Shift, Win: held for the next key
     private final Button[] modBtns = new Button[4];
     private static final int[] MOD_VK = {0x11, 0x12, 0x10, 0x5B};
@@ -96,6 +103,15 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
 
         setContentView(root);
         immersive();
+        root.getViewTreeObserver().addOnGlobalLayoutListener(() -> {
+            Rect r = new Rect();
+            root.getWindowVisibleDisplayFrame(r);
+            int kb = root.getRootView().getHeight() - r.bottom;
+            if (kb < root.getRootView().getHeight() / 7) kb = 0;   // just the navigation bar
+            if (col.getPaddingBottom() != kb) { col.setPadding(0, 0, 0, kb); desk.post(() -> { desk.clampPan(); desk.follow(); desk.invalidate(); }); }
+        });
+        clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+        clipboard.addPrimaryClipChangedListener(this::phoneClip);
     }
 
     private void immersive() {
@@ -104,7 +120,7 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
                 | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
     }
 
-    @Override public void onWindowFocusChanged(boolean has) { super.onWindowFocusChanged(has); if (has) immersive(); }
+    @Override public void onWindowFocusChanged(boolean has) { super.onWindowFocusChanged(has); if (has) { immersive(); phoneClip(); } }
 
     @Override protected void onStart() { super.onStart(); connect(); }
     @Override protected void onStop() { disconnect(); super.onStop(); }
@@ -140,7 +156,8 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
                     Store.save();
                     status.setText("Connected. Waiting for the picture…");
                 });
-                send(new Proto.W(Proto.SETTINGS).u8(quality()).u16(1920).done());
+                send(new Proto.W(Proto.SETTINGS).u8(quality()).u16(1920).u8(monitor).done());
+                runOnUiThread(this::phoneClip);
                 Thread pinger = new Thread(this::pingLoop);
                 pinger.start();
                 while (running) handle(c.receive());
@@ -194,14 +211,16 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
 
     /** Sending runs off the main thread: the network may be slow. */
     private final java.util.concurrent.ExecutorService out = java.util.concurrent.Executors.newSingleThreadExecutor();
-    private void post(byte[] m) { out.execute(() -> send(m)); }
+    private void post(byte[] m) { try { out.execute(() -> send(m)); } catch (Exception ignored) { } }
 
     private void handle(byte[] m) throws Bye {
         if (m.length == 0) return;
         switch (m[0]) {
             case Proto.INFO:
                 desk.setup(Proto.u16(m, 1), Proto.u16(m, 3), Proto.u16(m, 5), Proto.u16(m, 7));
-                String n = new String(m, 9, m.length - 9, StandardCharsets.UTF_8);
+                monitor = m[9] & 255; monitors = m[10] & 255;
+                runOnUiThread(() -> { screenBtn.setVisibility(monitors > 1 ? View.VISIBLE : View.GONE); screenBtn.setText("Screen " + (monitor + 1) + " of " + monitors); });
+                String n = new String(m, 11, m.length - 11, StandardCharsets.UTF_8);
                 runOnUiThread(() -> { if (!n.isEmpty() && !n.equals(pc.name) && pc.name.equals("My PC")) { pc.name = n; Store.save(); } });
                 break;
             case Proto.FRAME: {
@@ -220,6 +239,8 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
                 break;
             }
             case Proto.CURSOR_POS:
+                // while the finger moves the pointer, the phone already shows where it goes; the PC's report is older
+                if (SystemClock.uptimeMillis() - desk.localMoveAt < 250) { desk.curShown = m[5] != 0; break; }
                 desk.curX = Proto.u16(m, 1); desk.curY = Proto.u16(m, 3); desk.curShown = m[5] != 0;
                 runOnUiThread(() -> { desk.follow(); desk.invalidate(); });
                 break;
@@ -229,6 +250,19 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
             case Proto.PONG:
                 lagMs = (int) (SystemClock.elapsedRealtime() - pingSent);
                 runOnUiThread(this::showInfo);
+                break;
+            case Proto.CLIP_TO_PHONE: {
+                String t = new String(m, 1, m.length - 1, StandardCharsets.UTF_8);
+                if (!"on".equals(Store.prefs.getString("clipS", "on"))) break;
+                runOnUiThread(() -> {
+                    lastClip = t;
+                    try { clipboard.setPrimaryClip(ClipData.newPlainText("PocketDesk", t)); } catch (Exception ignored) { }
+                    if (android.os.Build.VERSION.SDK_INT < 33) Store.say("Copied from the PC");
+                });
+                break;
+            }
+            case Proto.NOTE:
+                Store.say(new String(m, 1, m.length - 1, StandardCharsets.UTF_8));
                 break;
             case Proto.BYE:
                 throw new Bye(new String(m, 1, m.length - 1, StandardCharsets.UTF_8));
@@ -245,7 +279,7 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
 
     private void moveAbs(float vx, float vy) {
         PointF f = desk.toFrame(vx, vy);
-        desk.curX = (int) f.x; desk.curY = (int) f.y;
+        desk.curX = (int) f.x; desk.curY = (int) f.y; desk.localMoveAt = SystemClock.uptimeMillis();
         post(new Proto.W(Proto.MOVE_ABS).u16((int) f.x).u16((int) f.y).done());
         desk.invalidate();
     }
@@ -322,13 +356,23 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
 
     private void relative(float dx, float dy, MotionEvent e) {
         // faster finger, farther pointer
-        long dt = Math.max(1, e.getEventTime() - (e.getHistorySize() > 0 ? e.getHistoricalEventTime(0) : e.getDownTime()));
+        long dt = Math.max(8, e.getEventTime() - (e.getHistorySize() > 0 ? e.getHistoricalEventTime(0) : e.getDownTime()));
         float speed = (float) Math.hypot(dx, dy) / dt;   // px per ms
-        float k = desk.sw / (float) Math.max(desk.getWidth(), desk.getHeight()) * (1f + Math.min(2.5f, speed * 0.9f)) * 1.1f;
+        // one finger-pixel moves the pointer about one pixel of what is on the phone's screen, so it slows down
+        // when zoomed in; quick swipes go a little farther
+        float perView = desk.sw / (desk.fw * desk.scale());
+        float k = perView * (0.9f + Math.min(1.2f, speed * 0.6f));
         relX += dx * k; relY += dy * k;
         int ix = (int) relX, iy = (int) relY;
         if (ix == 0 && iy == 0) return;
         relX -= ix; relY -= iy;
+        if (desk.curX >= 0) {
+            desk.curX = Math.max(0, Math.min(desk.fw - 1, desk.curX + Math.round(ix * desk.fw / (float) desk.sw)));
+            desk.curY = Math.max(0, Math.min(desk.fh - 1, desk.curY + Math.round(iy * desk.fh / (float) desk.sh)));
+            desk.localMoveAt = SystemClock.uptimeMillis();
+            desk.follow();
+            desk.invalidate();
+        }
         post(new Proto.W(Proto.MOVE_REL).u16(ix & 0xffff).u16(iy & 0xffff).done());
     }
 
@@ -430,6 +474,7 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
                 {"Esc", 0x1B}, {"Tab", 0x09}, {"←", 0x25}, {"↑", 0x26}, {"↓", 0x28}, {"→", 0x27}, {"Del", 0x2E},
                 {"Home", 0x24}, {"End", 0x23}, {"PgUp", 0x21}, {"PgDn", 0x22}};
         for (Object[] k : list) { final int vk = (Integer) k[1]; row.addView(smallKey((String) k[0], v -> key(vk)), Look.lp(this, -2, 40, 0, 0, 0, 6, 0)); }
+        row.addView(smallKey("Ctrl+Alt+Del", v -> post(new Proto.W(Proto.ACTION).u8(1).done())), Look.lp(this, -2, 40, 0, 0, 0, 6, 0));
         row.addView(smallKey("Alt+Tab", v -> combo(0x12, 0x09)), Look.lp(this, -2, 40, 0, 0, 0, 6, 0));
         row.addView(smallKey("Win+D", v -> combo(0x5B, 0x44)), Look.lp(this, -2, 40, 0, 0, 0, 6, 0));
         row.addView(smallKey("Copy", v -> combo(0x11, 0x43)), Look.lp(this, -2, 40, 0, 0, 0, 6, 0));
@@ -462,6 +507,13 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
         row.addView(item("Keys", v -> { keyBar.setVisibility(keyBar.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE); togglePanel(); }));
         modeBtn = item(touchpad ? "Mode: Touchpad" : "Mode: Touch", v -> setMode(!touchpad));
         row.addView(modeBtn);
+        screenBtn = item("Screen 1", v -> {
+            monitor = (monitor + 1) % Math.max(1, monitors);
+            desk.zoom = 1; desk.panX = desk.panY = 0;
+            post(new Proto.W(Proto.SETTINGS).u8(quality()).u16(1920).u8(monitor).done());
+        });
+        screenBtn.setVisibility(View.GONE);
+        row.addView(screenBtn);
         row.addView(item("Fit", v -> { desk.zoom = 1; desk.panX = desk.panY = 0; desk.invalidate(); togglePanel(); }));
         row.addView(item("Quality", v -> pickQuality()));
         row.addView(item("Help", v -> help()));
@@ -505,7 +557,7 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
         String[] keysQ = {"auto", "high", "balanced", "low"};
         new AlertDialog.Builder(this).setTitle("Picture quality").setSingleChoiceItems(names, quality(), (d, w) -> {
             Store.prefs.edit().putString("quality", keysQ[w]).apply();
-            post(new Proto.W(Proto.SETTINGS).u8(w).u16(1920).done());
+            post(new Proto.W(Proto.SETTINGS).u8(w).u16(1920).u8(255).done());
             d.dismiss();
         }).show();
     }
@@ -514,8 +566,23 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
         new AlertDialog.Builder(this).setTitle("Using PocketDesk").setMessage(
                 "Touch mode\n• Tap: click there\n• Touch and hold: right-click\n• Touch, hold, then move: drag (select text, move windows)\n• Slide one finger: move the pointer\n\n"
                 + "Touchpad mode\n• Slide: move the pointer\n• Tap: click\n• Tap, then touch again and move: drag\n\n"
-                + "Both\n• Two fingers up or down: scroll\n• Two-finger tap: right-click\n• Pinch: zoom in and out\n• Keyboard and Keys: type, and Ctrl, Alt, Win, arrows, F-keys")
+                + "Both\n• Two fingers up or down: scroll\n• Two-finger tap: right-click\n• Pinch: zoom in and out\n• Keyboard and Keys: type, and Ctrl, Alt, Win, arrows, F-keys, Ctrl+Alt+Del\n• Text you copy on the phone or the PC can be pasted on the other")
                 .setPositiveButton("OK", null).show();
+    }
+
+    /** Text copied on the phone goes to the PC's clipboard (when the phone lets the app read it: in front). */
+    private void phoneClip() {
+        if (!"on".equals(Store.prefs.getString("clipS", "on")) || ch == null || clipboard == null) return;
+        try {
+            ClipData c = clipboard.getPrimaryClip();
+            if (c == null || c.getItemCount() == 0) return;
+            CharSequence t = c.getItemAt(0).coerceToText(this);
+            if (t == null) return;
+            String s = t.toString();
+            if (s.isEmpty() || s.equals(lastClip) || s.length() > 200000) return;
+            lastClip = s;
+            post(new Proto.W(Proto.CLIP_FROM_PHONE).str(s).done());
+        } catch (Exception ignored) { }
     }
 
     @Override protected void onDestroy() { out.shutdownNow(); super.onDestroy(); }

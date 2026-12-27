@@ -33,11 +33,12 @@ namespace PocketDesk
         const int SRCCOPY = 0x00CC0020, HALFTONE = 4;
         IntPtr dc, dib, old;
         public IntPtr Bits;
-        public int W, H, Stride, ScreenW, ScreenH;
+        public int W, H, Stride, ScreenW, ScreenH, SrcX, SrcY;
 
-        public Grabber(int screenW, int screenH, int w, int h)
+        /// The monitor at (srcX, srcY) of size screenW x screenH, into a picture of w x h.
+        public Grabber(int srcX, int srcY, int screenW, int screenH, int w, int h)
         {
-            ScreenW = screenW; ScreenH = screenH; W = w; H = h; Stride = w * 4;
+            SrcX = srcX; SrcY = srcY; ScreenW = screenW; ScreenH = screenH; W = w; H = h; Stride = w * 4;
             IntPtr scr = GetDC(IntPtr.Zero);
             dc = CreateCompatibleDC(scr);
             ReleaseDC(IntPtr.Zero, scr);
@@ -54,8 +55,8 @@ namespace PocketDesk
             IntPtr scr = GetDC(IntPtr.Zero);
             if (scr == IntPtr.Zero) return false;
             bool ok = W == ScreenW && H == ScreenH
-                ? BitBlt(dc, 0, 0, W, H, scr, 0, 0, SRCCOPY)
-                : StretchBlt(dc, 0, 0, W, H, scr, 0, 0, ScreenW, ScreenH, SRCCOPY);
+                ? BitBlt(dc, 0, 0, W, H, scr, SrcX, SrcY, SRCCOPY)
+                : StretchBlt(dc, 0, 0, W, H, scr, SrcX, SrcY, ScreenW, ScreenH, SRCCOPY);
             ReleaseDC(IntPtr.Zero, scr);
             GdiFlush();
             return ok;
@@ -185,39 +186,61 @@ namespace PocketDesk
             return true;
         }
 
-        /// The pointer's picture as PNG with its hot spot; dark pixels get a light edge so it shows on dark screens too.
+        [DllImport("user32.dll")] static extern bool DrawIconEx(IntPtr dc, int x, int y, IntPtr icon, int w, int h, int step, IntPtr brush, int flags);
+
+        /// The pointer's picture as PNG with its hot spot. It is drawn on black and on white: the difference gives
+        /// true transparency, and pixels that turn the screen's colour round (the I-beam) become black with a light edge.
         public static byte[] Picture(IntPtr h, out int hotX, out int hotY)
         {
             hotX = hotY = 0;
-            ICONINFO ii;
+            ICONINFO ii; int size = 32;
             if (GetIconInfo(h, out ii))
             {
                 hotX = ii.xHotspot; hotY = ii.yHotspot;
+                if (ii.hbmColor != IntPtr.Zero) { using (var b = Image.FromHbitmap(ii.hbmColor)) size = Math.Max(b.Width, b.Height); }
+                else if (ii.hbmMask != IntPtr.Zero) { using (var b = Image.FromHbitmap(ii.hbmMask)) size = Math.Max(b.Width, b.Height / 2); }
                 if (ii.hbmMask != IntPtr.Zero) DeleteObject(ii.hbmMask);
                 if (ii.hbmColor != IntPtr.Zero) DeleteObject(ii.hbmColor);
             }
-            using (var ic = Icon.FromHandle(h))
-            using (var b = ic.ToBitmap())
+            size = Math.Max(16, Math.Min(256, size));
+            using (var onBlack = new Bitmap(size, size, PixelFormat.Format32bppRgb))
+            using (var onWhite = new Bitmap(size, size, PixelFormat.Format32bppRgb))
             {
-                int w = b.Width, hh = b.Height;
-                var a = new bool[w, hh];
-                for (int y = 0; y < hh; y++) for (int x = 0; x < w; x++) a[x, y] = b.GetPixel(x, y).A > 40;
-                using (var o = new Bitmap(w, hh, PixelFormat.Format32bppArgb))
-                {
-                    for (int y = 0; y < hh; y++)
-                        for (int x = 0; x < w; x++)
-                        {
-                            if (a[x, y]) { o.SetPixel(x, y, b.GetPixel(x, y)); continue; }
-                            bool near = false;
-                            for (int dy = -1; dy <= 1 && !near; dy++) for (int dx = -1; dx <= 1; dx++)
+                foreach (var pair in new[] { Tuple.Create(onBlack, Color.Black), Tuple.Create(onWhite, Color.White) })
+                    using (var g = Graphics.FromImage(pair.Item1))
+                    {
+                        g.Clear(pair.Item2);
+                        IntPtr dc = g.GetHdc();
+                        DrawIconEx(dc, 0, 0, h, size, size, 0, IntPtr.Zero, 3);   // DI_NORMAL
+                        g.ReleaseHdc(dc);
+                    }
+                var outp = new Bitmap(size, size, PixelFormat.Format32bppArgb);
+                var invert = new bool[size, size];
+                for (int y = 0; y < size; y++)
+                    for (int x = 0; x < size; x++)
+                    {
+                        Color b = onBlack.GetPixel(x, y), w = onWhite.GetPixel(x, y);
+                        int a = 255 - (w.G - b.G);
+                        if (b.G > w.G + 64) { invert[x, y] = true; outp.SetPixel(x, y, Color.Black); continue; }
+                        a = Math.Max(0, Math.Min(255, a));
+                        if (a == 0) continue;
+                        outp.SetPixel(x, y, Color.FromArgb(a, Math.Min(255, b.R * 255 / a), Math.Min(255, b.G * 255 / a), Math.Min(255, b.B * 255 / a)));
+                    }
+                for (int y = 0; y < size; y++)
+                    for (int x = 0; x < size; x++)
+                    {
+                        if (invert[x, y] || outp.GetPixel(x, y).A > 0) continue;
+                        bool near = false;
+                        for (int dy = -1; dy <= 1 && !near; dy++)
+                            for (int dx = -1; dx <= 1; dx++)
                             {
                                 int nx = x + dx, ny = y + dy;
-                                if (nx >= 0 && ny >= 0 && nx < w && ny < hh && a[nx, ny]) { var c = b.GetPixel(nx, ny); if (c.R + c.G + c.B < 200) { near = true; break; } }
+                                if (nx >= 0 && ny >= 0 && nx < size && ny < size && invert[nx, ny]) { near = true; break; }
                             }
-                            if (near) o.SetPixel(x, y, Color.FromArgb(220, 255, 255, 255));
-                        }
-                    using (var ms = new MemoryStream()) { o.Save(ms, ImageFormat.Png); return ms.ToArray(); }
-                }
+                        if (near) outp.SetPixel(x, y, Color.White);
+                    }
+                using (outp)
+                using (var ms = new MemoryStream()) { outp.Save(ms, ImageFormat.Png); return ms.ToArray(); }
             }
         }
     }
