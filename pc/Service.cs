@@ -171,6 +171,8 @@ namespace PocketDesk
         event Action<string> Problem;
         event Action<string> FileReceived;
         bool Installed { get; }
+        /// The privacy screen comes on by itself when a phone connects.
+        bool Privacy { get; set; }
         void Start();
         string StartPairing();
         void StopPairing();
@@ -189,6 +191,7 @@ namespace PocketDesk
         public event Action<string> Problem { add { h.Problem += value; } remove { h.Problem -= value; } }
         public event Action<string> FileReceived { add { h.FileReceived += value; } remove { h.FileReceived -= value; } }
         public bool Installed { get { return false; } }
+        public bool Privacy { get { return h.AutoPrivacy; } set { h.AutoPrivacy = value; } }
         public void Start() { h.Start(); }
         public string StartPairing() { return h.StartPairing(); }
         public void StopPairing() { h.StopPairing(); }
@@ -261,6 +264,7 @@ namespace PocketDesk
                     {
                         case "pair": ans = host.StartPairing(); break;
                         case "stoppair": host.StopPairing(); break;
+                        case "privacy": if (f.Length > 1) host.AutoPrivacy = f[1] == "1"; ans = host.AutoPrivacy ? "1" : "0"; break;
                         case "kick": host.Kick(f.Length > 1 ? f[1] : "Disconnected on the PC"); break;
                         case "devices":
                             var list = new List<object>();
@@ -304,6 +308,12 @@ namespace PocketDesk
         public event Action<string> Problem;
         public event Action<string> FileReceived;
         public bool Installed { get { return true; } }
+        volatile bool privacy;
+        public bool Privacy
+        {
+            get { return privacy; }
+            set { privacy = value; new Thread(() => Ask("privacy\t" + (value ? "1" : "0"))) { IsBackground = true }.Start(); }
+        }
         NamedPipeClientStream pipe; StreamWriter w;
         readonly object gate = new object();
         readonly Queue<string> answers = new Queue<string>();
@@ -377,6 +387,8 @@ namespace PocketDesk
 
         void Refresh()
         {
+            string pv = Ask("privacy");
+            if (pv != null) privacy = pv == "1";
             string a = Ask("devices");
             if (a == null) return;
             try { var list = new JavaScriptSerializer().Deserialize<List<Device>>(a); lock (cacheLock) cache = list ?? new List<Device>(); } catch (Exception) { }

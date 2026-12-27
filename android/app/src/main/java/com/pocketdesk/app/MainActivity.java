@@ -91,7 +91,10 @@ public class MainActivity extends Activity {
         int p = Look.dp(this, 18);
         box.setPadding(p, p, p, p);
         box.setClickable(true);
-        box.setForeground(getDrawable(android.R.drawable.list_selector_background));
+        // a soft ripple in the card's own shape (the system list selector was orange on some phones)
+        android.graphics.drawable.GradientDrawable mask = new android.graphics.drawable.GradientDrawable();
+        mask.setCornerRadius(Look.dp(this, 22)); mask.setColor(0xFFFFFFFF);
+        box.setForeground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(Look.dark ? 0x22FFFFFF : 0x1A2F5BD3), null, mask));
         return box;
     }
 

@@ -16,7 +16,7 @@ namespace PocketDesk
     /// Message types (first byte). PC to phone: 1-9 and 21; phone to PC: 10-20, 22 and 23.
     public static class Kind
     {
-        public const byte Info = 1, Frame = 2, CursorPos = 3, CursorShape = 4, Pong = 5, Bye = 6, ClipToPhone = 7, Note = 8, Audio = 9, Paired = 21;
+        public const byte Info = 1, Frame = 2, CursorPos = 3, CursorShape = 4, Pong = 5, Bye = 6, ClipToPhone = 7, Note = 8, Audio = 9, Paired = 21, PrivacyState = 29;
         public const byte Ack = 10, MoveAbs = 11, Button = 12, Wheel = 13, Key = 14, Text = 15, Settings = 16, Ping = 17, Action = 18, MoveRel = 19, Hello = 20, Refresh = 22, ClipFromPhone = 23, Sound = 24, FileBegin = 25, FileData = 26, FileEnd = 27;
     }
 
@@ -85,6 +85,7 @@ namespace PocketDesk
         public Func<string> CtrlAltDel;
         /// A file from the phone was saved here.
         public event Action<string> FileReceived;
+        public bool AutoPrivacy { get { return store.Privacy; } set { store.Privacy = value; store.Save(); } }
         public void Received(string path) { var f = FileReceived; if (f != null) f(path); }
 
         public Host(Store s) { store = s; }
@@ -256,6 +257,18 @@ namespace PocketDesk
 
         public Session(TcpClient c, Channel channel, string name, Host h) { tcp = c; ch = channel; Name = name; host = h; }
 
+        /// Privacy screen on or off; from the reader thread only (BlockInput belongs to the thread that calls it).
+        void SetPrivacy(bool on)
+        {
+            if (on)
+            {
+                privacy.Show(Name);
+                if (!privacy.Block(true)) Send(new Msg(Kind.Note).Str("Privacy screen is on. The PC's own keyboard and mouse still work: blocking them needs the installed version.").Done());
+            }
+            else { privacy.Block(false); privacy.Hide(); }
+            Send(new Msg(Kind.PrivacyState).U8(on ? 1 : 0).Done());
+        }
+
         public void Close(string why)
         {
             if (!alive) return;
@@ -275,6 +288,7 @@ namespace PocketDesk
             t.Start(); p.Start();
             try
             {
+                if (host.AutoPrivacy) SetPrivacy(true);
                 while (alive)
                 {
                     byte[] m = ch.Receive();
@@ -377,13 +391,7 @@ namespace PocketDesk
                 case Kind.Action:
                     if (m.Length >= 3 && m[1] == 2)   // privacy screen on / off
                     {
-                        if (m[2] != 0)
-                        {
-                            privacy.Show(Name);
-                            if (!privacy.Block(true)) Send(new Msg(Kind.Note).Str("Privacy screen is on. The PC's own keyboard and mouse still work: blocking them needs the installed version.").Done());
-                            else Send(new Msg(Kind.Note).Str("Privacy screen is on: the PC shows a dark screen and its keyboard and mouse are off.").Done());
-                        }
-                        else { privacy.Block(false); privacy.Hide(); }
+                        SetPrivacy(m[2] != 0);
                     }
                     else if (m.Length >= 2 && m[1] == 1)
                     {

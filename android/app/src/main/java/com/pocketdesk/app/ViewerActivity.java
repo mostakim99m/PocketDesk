@@ -307,6 +307,10 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
                 });
                 break;
             }
+            case Proto.PRIVACY_STATE:
+                privacy = m.length > 1 && m[1] != 0;
+                runOnUiThread(this::paintItems);
+                break;
             case Proto.AUDIO:
                 if (sound()) audio.packet(m, 1);
                 break;

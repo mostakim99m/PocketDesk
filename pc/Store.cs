@@ -25,7 +25,7 @@ namespace PocketDesk
     {
         public string PcId = "", Theme = "system";
         public int Port = 47290;
-        public bool ShowBar = true, Started;   // Started: has run once (Start with Windows is turned on then)
+        public bool ShowBar = true, Started, Privacy;   // Privacy: the privacy screen comes on by itself when a phone connects   // Started: has run once (Start with Windows is turned on then)
         public List<Device> Devices = new List<Device>();
 
         [ScriptIgnore] public static bool Machine;

@@ -14,6 +14,7 @@ namespace PocketDesk
         [DllImport("user32.dll")] static extern bool SetWindowDisplayAffinity(IntPtr h, uint a);
         [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int hh, uint flags);
         [DllImport("user32.dll")] static extern bool BlockInput(bool block);
+        [DllImport("user32.dll")] static extern bool SetLayeredWindowAttributes(IntPtr h, int key, byte alpha, int flags);
 
         Thread ui;
         volatile Form first;
@@ -36,6 +37,8 @@ namespace PocketDesk
             protected override void OnHandleCreated(EventArgs e)
             {
                 base.OnHandleCreated(e);
+                // a layered window shows nothing until it is given its opacity (in 1.5 the cover stayed invisible)
+                SetLayeredWindowAttributes(Handle, 0, 255, 2);
                 SetWindowDisplayAffinity(Handle, 0x11);   // left out of screen pictures (Windows 10 2004 and newer)
             }
             protected override void OnPaint(PaintEventArgs e)
