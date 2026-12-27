@@ -53,7 +53,12 @@ final class KeyInput extends View {
         return new BaseInputConnection(this, false) {
             @Override public boolean commitText(CharSequence t, int pos) { change(composing, t.toString()); composing = ""; return true; }
             @Override public boolean setComposingText(CharSequence t, int pos) { change(composing, t.toString()); composing = t.toString(); return true; }
-            @Override public boolean finishComposingText() { composing = ""; return true; }
+            @Override public boolean finishComposingText() {
+                boolean idle = composing.isEmpty();
+                composing = "";
+                if (idle && onIdle != null) onIdle.run();
+                return true;
+            }
             @Override public boolean deleteSurroundingText(int before, int after) {
                 for (int i = 0; i < before; i++) out.key(0x08);
                 for (int i = 0; i < after; i++) out.key(0x2E);
@@ -83,6 +88,8 @@ final class KeyInput extends View {
 
     /** Called when the keyboard is put away with the back / down arrow. */
     Runnable onHidden;
+    /** finishComposingText with no word under way: on older phones, a sign the keyboard was put away. */
+    Runnable onIdle;
     @Override public boolean onKeyPreIme(int code, KeyEvent e) {
         if (code == KeyEvent.KEYCODE_BACK && e.getAction() == KeyEvent.ACTION_UP && onHidden != null) onHidden.run();
         return super.onKeyPreIme(code, e);

@@ -87,6 +87,9 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
 
         keys = new KeyInput(this, this);
         keys.onHidden = () -> { if (imeShown) { imeShown = false; paintItems(); } };   // put away with the arrow
+        // Android 10 and older: a keyboard ends any unfinished word when it is put away; with nothing being typed
+        // that is the only sign a floating keyboard gives of going away
+        if (Build.VERSION.SDK_INT < 30) keys.onIdle = () -> { if (SystemClock.uptimeMillis() - shownAt > 1000) keys.onHidden.run(); };   // not while it is just opening
         root.addView(keys, new FrameLayout.LayoutParams(1, 1));
 
         LinearLayout mid = new LinearLayout(this);
@@ -493,18 +496,37 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
 
     private void toggleKeyboard() {
         InputMethodManager im = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+        // The answer says what the keyboard really was: a floating keyboard that put itself away (Android 10 does
+        // not tell) makes "hide" a no-op, and then it is opened instead, so one tap always does the expected thing.
+        android.os.ResultReceiver after = new android.os.ResultReceiver(new android.os.Handler(android.os.Looper.getMainLooper())) {
+            @Override protected void onReceiveResult(int code, Bundle data) {
+                if (code == InputMethodManager.RESULT_UNCHANGED_HIDDEN) showKeyboard(im);       // it was already away
+                else if (code == InputMethodManager.RESULT_UNCHANGED_SHOWN) { im.hideSoftInputFromWindow(keys.getWindowToken(), 0); imeShown = false; paintItems(); }
+            }
+        };
         if (imeShown) {
-            im.hideSoftInputFromWindow(keys.getWindowToken(), 0);
+            im.hideSoftInputFromWindow(keys.getWindowToken(), 0, after);
             imeShown = false;
         } else {
             keys.reset();
             keys.requestFocus();
-            im.showSoftInput(keys, InputMethodManager.SHOW_FORCED);
+            shownAt = SystemClock.uptimeMillis();
+            im.showSoftInput(keys, InputMethodManager.SHOW_FORCED, after);
             imeShown = true;   // the Keys row is its own button: not opened with the keyboard
         }
         paintItems();
     }
+
+    private void showKeyboard(InputMethodManager im) {
+        keys.reset();
+        keys.requestFocus();
+        shownAt = SystemClock.uptimeMillis();
+        im.showSoftInput(keys, InputMethodManager.SHOW_FORCED);
+        imeShown = true;
+        paintItems();
+    }
     private boolean imeShown, wasTall;
+    private long shownAt;
 
     /** Keeps the Keyboard button in step with the keyboard. Android 11 and newer say whether it shows, floating
      *  ones (Gboard in landscape) too. Older phones only show a docked keyboard taking room, so there only a change
