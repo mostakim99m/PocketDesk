@@ -8,12 +8,19 @@ namespace PocketDesk
 {
     /// Privacy screen: the PC's monitors show a dark "in use from a phone" screen, while the phone still sees and
     /// uses the desktop under it (the cover is left out of the screen picture and lets the phone's clicks through).
-    /// The PC's own keyboard and mouse are blocked meanwhile (the installed version only; Ctrl+Alt+Del ends it).
+    /// The PC's own keyboard and mouse buttons are blocked meanwhile; its mouse still moves the pointer. Ctrl+Alt+Del
+    /// on the PC ends the blocking. The phone's input is sent by this program (marked injected) and always goes through.
     public sealed class Privacy
     {
         [DllImport("user32.dll")] static extern bool SetWindowDisplayAffinity(IntPtr h, uint a);
         [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int hh, uint flags);
-        [DllImport("user32.dll")] static extern bool BlockInput(bool block);
+        delegate IntPtr HookProc(int code, IntPtr wp, IntPtr lp);
+        [DllImport("user32.dll", SetLastError = true)] static extern IntPtr SetWindowsHookEx(int id, HookProc p, IntPtr mod, uint thread);
+        [DllImport("user32.dll")] static extern bool UnhookWindowsHookEx(IntPtr h);
+        [DllImport("user32.dll")] static extern IntPtr CallNextHookEx(IntPtr h, int code, IntPtr wp, IntPtr lp);
+        [DllImport("kernel32.dll")] static extern IntPtr GetModuleHandle(string name);
+        [DllImport("user32.dll", SetLastError = true)] static extern IntPtr OpenInputDesktop(uint flags, bool inherit, uint access);
+        [DllImport("user32.dll")] static extern bool CloseDesktop(IntPtr d);
         [DllImport("user32.dll")] static extern bool SetLayeredWindowAttributes(IntPtr h, int key, byte alpha, int flags);
         [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, uint cmd);
         [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
@@ -37,6 +44,26 @@ namespace PocketDesk
         Thread ui;
         volatile Form first;
         volatile bool blocked;
+        static HookProc mouseProc, keyProc;   // kept alive while the hooks are in place
+
+        /// Physical input is dropped while blocked; injected input (the phone's) and plain mouse moves go through.
+        IntPtr OnMouse(int code, IntPtr wp, IntPtr lp)
+        {
+            if (code >= 0 && blocked && wp.ToInt32() != 0x0200 && (Marshal.ReadInt32(lp, 12) & 1) == 0) return new IntPtr(1);   // not WM_MOUSEMOVE, not LLMHF_INJECTED
+            return CallNextHookEx(IntPtr.Zero, code, wp, lp);
+        }
+        IntPtr OnKey(int code, IntPtr wp, IntPtr lp)
+        {
+            if (code >= 0 && blocked && (Marshal.ReadInt32(lp, 8) & 0x10) == 0) return new IntPtr(1);   // not LLKHF_INJECTED
+            return CallNextHookEx(IntPtr.Zero, code, wp, lp);
+        }
+
+        static string InputDesk()
+        {
+            IntPtr d = OpenInputDesktop(0, false, 0x0001);
+            if (d == IntPtr.Zero) return null;
+            try { return Desk.Name(d); } finally { CloseDesktop(d); }
+        }
 
         public bool On { get { return ui != null; } }
 
@@ -111,7 +138,7 @@ namespace PocketDesk
             if (ui != null) return;
             ui = new Thread(() =>
             {
-                Desk.Follow();
+                string desk = Desk.Follow();
                 var covers = new System.Collections.Generic.List<Cover>();
                 foreach (var m in Monitors.All()) { var c = new Cover(m, phone, look); c.Show(); covers.Add(c); }
                 first = covers[0];
@@ -119,7 +146,17 @@ namespace PocketDesk
                 var t = new System.Windows.Forms.Timer { Interval = 700 };
                 t.Tick += delegate { foreach (var c in covers) if (ShellAbove(c.Handle)) SetWindowPos(c.Handle, new IntPtr(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010); };
                 t.Start();
+                // the PC's own keys and clicks; Ctrl+Alt+Del (another desktop takes the input) lets them through again
+                mouseProc = OnMouse; keyProc = OnKey;
+                IntPtr mod = GetModuleHandle(null);
+                IntPtr hm = SetWindowsHookEx(14, mouseProc, mod, 0), hk = SetWindowsHookEx(13, keyProc, mod, 0);   // WH_MOUSE_LL, WH_KEYBOARD_LL
+                var watch = new System.Windows.Forms.Timer { Interval = 300 };
+                watch.Tick += delegate { if (blocked) { string now = InputDesk(); if (now != null && desk != null && now != desk) blocked = false; } };
+                watch.Start();
                 Application.Run();
+                watch.Dispose();
+                if (hm != IntPtr.Zero) UnhookWindowsHookEx(hm);
+                if (hk != IntPtr.Zero) UnhookWindowsHookEx(hk);
                 t.Dispose();
                 foreach (var c in covers) c.Dispose();
             }) { IsBackground = true, Name = "privacy" };
@@ -135,11 +172,9 @@ namespace PocketDesk
             else if (t != null) new Thread(() => { Thread.Sleep(800); var g = first; if (g != null) try { g.BeginInvoke(new Action(Application.ExitThread)); } catch (Exception) { } }) { IsBackground = true }.Start();
         }
 
-        /// Call from the thread that sends the phone's input: only that thread may send input while it is blocked.
+        /// Blocks or frees the PC's own keyboard and mouse buttons while the privacy screen is shown.
         public bool Block(bool on)
         {
-            if (on == blocked) return true;
-            if (!BlockInput(on)) return false;
             blocked = on;
             return true;
         }

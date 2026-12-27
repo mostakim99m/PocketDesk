@@ -258,7 +258,7 @@ namespace PocketDesk
 
         public Session(TcpClient c, Channel channel, string name, Host h) { tcp = c; ch = channel; Name = name; host = h; }
 
-        /// Privacy screen on or off; from the reader thread only (BlockInput belongs to the thread that calls it).
+        /// Privacy screen on or off.
         void SetPrivacy(bool on)
         {
             if (on)
