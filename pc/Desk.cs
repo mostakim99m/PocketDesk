@@ -73,3 +73,39 @@ namespace PocketDesk
         }
     }
 }
+
+namespace PocketDesk
+{
+    /// Folders of the person signed in at the screen (the agent runs as SYSTEM, so it asks for their token).
+    public static class Folders
+    {
+        [System.Runtime.InteropServices.DllImport("wtsapi32.dll", SetLastError = true)] static extern bool WTSQueryUserToken(uint session, out System.IntPtr token);
+        [System.Runtime.InteropServices.DllImport("shell32.dll")] static extern int SHGetKnownFolderPath(ref System.Guid id, uint flags, System.IntPtr token, out System.IntPtr path);
+        [System.Runtime.InteropServices.DllImport("kernel32.dll")] static extern bool CloseHandle(System.IntPtr h);
+        [System.Runtime.InteropServices.DllImport("kernel32.dll")] static extern bool ProcessIdToSessionId(uint pid, out uint session);
+
+        public static string Downloads()
+        {
+            var id = new System.Guid("374DE290-123F-4565-9164-39C4925E467B");
+            System.IntPtr token = System.IntPtr.Zero;
+            if (Store.Machine)
+            {
+                uint s; ProcessIdToSessionId((uint)System.Diagnostics.Process.GetCurrentProcess().Id, out s);
+                if (!WTSQueryUserToken(s, out token)) token = System.IntPtr.Zero;
+            }
+            try
+            {
+                System.IntPtr p;
+                if (SHGetKnownFolderPath(ref id, 0, token, out p) == 0)
+                {
+                    string r = System.Runtime.InteropServices.Marshal.PtrToStringUni(p);
+                    System.Runtime.InteropServices.Marshal.FreeCoTaskMem(p);
+                    if (!Store.Machine || !r.StartsWith(System.Environment.GetFolderPath(System.Environment.SpecialFolder.Windows), System.StringComparison.OrdinalIgnoreCase)) return r;
+                }
+            }
+            finally { if (token != System.IntPtr.Zero) CloseHandle(token); }
+            // nobody signed in (lock screen at start-up): the shared Downloads
+            return System.IO.Path.Combine(System.Environment.GetFolderPath(System.Environment.SpecialFolder.CommonDocuments), "..", "Downloads");
+        }
+    }
+}

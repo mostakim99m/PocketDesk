@@ -16,8 +16,8 @@ namespace PocketDesk
     /// Message types (first byte). PC to phone: 1-9 and 21; phone to PC: 10-20, 22 and 23.
     public static class Kind
     {
-        public const byte Info = 1, Frame = 2, CursorPos = 3, CursorShape = 4, Pong = 5, Bye = 6, ClipToPhone = 7, Note = 8, Paired = 21;
-        public const byte Ack = 10, MoveAbs = 11, Button = 12, Wheel = 13, Key = 14, Text = 15, Settings = 16, Ping = 17, Action = 18, MoveRel = 19, Hello = 20, Refresh = 22, ClipFromPhone = 23;
+        public const byte Info = 1, Frame = 2, CursorPos = 3, CursorShape = 4, Pong = 5, Bye = 6, ClipToPhone = 7, Note = 8, Audio = 9, Paired = 21;
+        public const byte Ack = 10, MoveAbs = 11, Button = 12, Wheel = 13, Key = 14, Text = 15, Settings = 16, Ping = 17, Action = 18, MoveRel = 19, Hello = 20, Refresh = 22, ClipFromPhone = 23, Sound = 24, FileBegin = 25, FileData = 26, FileEnd = 27;
     }
 
     /// Little-endian message writer.
@@ -83,6 +83,9 @@ namespace PocketDesk
         public Clip Clip;
         /// Sends Ctrl+Alt+Del; returns null, or why it could not. Only the installed version (the service) can.
         public Func<string> CtrlAltDel;
+        /// A file from the phone was saved here.
+        public event Action<string> FileReceived;
+        public void Received(string path) { var f = FileReceived; if (f != null) f(path); }
 
         public Host(Store s) { store = s; }
 
@@ -281,6 +284,8 @@ namespace PocketDesk
             }
             catch (Exception) { if (alive) Why = "The phone went away"; }
             alive = false;
+            if (sound != null) sound.Stop();
+            foreach (var f in files.Values) { try { f.Item1.Dispose(); File.Delete(f.Item2); } catch (Exception) { } }   // cut short: not kept
             try { tcp.Close(); } catch (Exception) { }
             t.Join(2000); p.Join(1000);
         }
@@ -340,6 +345,34 @@ namespace PocketDesk
                 case Kind.ClipFromPhone:
                     if (host.Clip != null) host.Clip.Set(Encoding.UTF8.GetString(m, 1, m.Length - 1));
                     break;
+                case Kind.Sound:
+                    if (m.Length < 2) return;
+                    if (m[1] != 0)
+                    {
+                        if (sound == null) sound = new Sound(Send) { OnNote = n => Send(new Msg(Kind.Note).Str(n).Done()) };
+                        sound.Start();
+                    }
+                    else if (sound != null) { sound.Stop(); sound = null; }
+                    break;
+                case Kind.FileBegin:
+                    if (m.Length < 13) return;
+                    FileBegin((int)U32(m, 1), Encoding.UTF8.GetString(m, 13, m.Length - 13));
+                    break;
+                case Kind.FileData:
+                    if (m.Length < 5) return;
+                    Tuple<FileStream, string> fd;
+                    if (files.TryGetValue((int)U32(m, 1), out fd)) fd.Item1.Write(m, 5, m.Length - 5);
+                    break;
+                case Kind.FileEnd:
+                    if (m.Length < 5) return;
+                    Tuple<FileStream, string> fe;
+                    int fid = (int)U32(m, 1);
+                    if (!files.TryGetValue(fid, out fe)) return;
+                    files.Remove(fid);
+                    fe.Item1.Dispose();
+                    Send(new Msg(Kind.Note).Str("Saved on the PC in Downloads: " + Path.GetFileName(fe.Item2)).Done());
+                    host.Received(fe.Item2);
+                    break;
                 case Kind.Action:
                     if (m.Length >= 2 && m[1] == 1)
                     {
@@ -351,6 +384,26 @@ namespace PocketDesk
         }
 
         void Touched() { lastInput = Environment.TickCount; }
+
+        Sound sound;
+        readonly Dictionary<int, Tuple<FileStream, string>> files = new Dictionary<int, Tuple<FileStream, string>>();
+
+        /// A file from the phone: into the signed-in person's Downloads, with a new name if that one is taken.
+        void FileBegin(int id, string name)
+        {
+            try
+            {
+                string dir = Folders.Downloads();
+                Directory.CreateDirectory(dir);
+                name = Path.GetFileName(name ?? "");
+                foreach (char c in Path.GetInvalidFileNameChars()) name = name.Replace(c, '_');
+                if (name.Trim('.', ' ').Length == 0) name = "From the phone";
+                string path = Path.Combine(dir, name);
+                for (int n = 2; File.Exists(path); n++) path = Path.Combine(dir, Path.GetFileNameWithoutExtension(name) + " (" + n + ")" + Path.GetExtension(name));
+                files[id] = Tuple.Create(new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.Read, 1 << 16), path);
+            }
+            catch (Exception e) { Send(new Msg(Kind.Note).Str("The PC could not save " + name + ": " + e.Message).Done()); }
+        }
 
         // ---------- the pointer: on its own, about 60 times a second, so it moves smoothly ----------
         void PointerLoop()

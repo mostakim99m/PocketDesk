@@ -27,6 +27,13 @@ public class PhoneTest {
         System.out.println("connected in " + (System.currentTimeMillis() - t0) + " ms via " + found);
         ch.send(new Proto.W(Proto.SETTINGS).u8(0).u16(1920).u8(0).done());
         ch.send(new Proto.W(Proto.CLIP_FROM_PHONE).str("from the phone").done());
+        ch.send(new Proto.W(Proto.SOUND).u8(1).done());
+        // a small file, in two pieces
+        ch.send(new Proto.W(Proto.FILE_BEGIN).u32(1).u64(11).str("pocketdesk-test.txt").done());
+        Proto.W p1 = new Proto.W(Proto.FILE_DATA).u32(1); p1.b.write("hello ".getBytes(), 0, 6); ch.send(p1.done());
+        Proto.W p2 = new Proto.W(Proto.FILE_DATA).u32(1); p2.b.write("world".getBytes(), 0, 5); ch.send(p2.done());
+        ch.send(new Proto.W(Proto.FILE_END).u32(1).done());
+        int audio = 0; boolean saved2 = false;
         int frames = 0, rects = 0, info = 0, cursor = 0, shapes = 0; long bytes = 0; int fw = 0, fh = 0;
         boolean saved = false, moved = false, typed = false;
         long end = System.currentTimeMillis() + 12000;
@@ -71,11 +78,19 @@ public class PhoneTest {
                 case Proto.CURSOR_POS: cursor++; if (moved && cursor > 0) System.out.println("pointer at " + Proto.u16(m, 1) + "," + Proto.u16(m, 3)); break;
                 case Proto.CURSOR_SHAPE: shapes++; break;
                 case Proto.CLIP_TO_PHONE: System.out.println("clipboard from the PC: " + new String(m, 1, m.length - 1, "UTF-8")); break;
-                case Proto.NOTE: System.out.println("note: " + new String(m, 1, m.length - 1, "UTF-8")); break;
+                case Proto.NOTE: {
+                    String n = new String(m, 1, m.length - 1, "UTF-8");
+                    System.out.println("note: " + n);
+                    if (n.startsWith("Saved on the PC")) saved2 = true;
+                    break;
+                }
+                case Proto.AUDIO: audio++; break;
                 case Proto.BYE: fail("PC said bye: " + new String(m, 1, m.length - 1, "UTF-8"));
             }
         }
         System.out.println("frames " + frames + ", parts " + rects + ", " + bytes / 1024 + " KB, pointer updates " + cursor + ", pointer pictures " + shapes);
+        System.out.println("sound packets " + audio);
+        if (!saved2) fail("the file was not saved");
         if (info == 0) fail("no screen info");
         if (frames == 0) fail("no picture");
         if (!saved) fail("no full first picture");

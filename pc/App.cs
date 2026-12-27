@@ -146,6 +146,7 @@ namespace PocketDesk
                 Build();
             });
             host.Problem += m => Ui(() => Toast.Pop("PocketDesk cannot listen", m, Look.Hex(0xb3261e)));
+            host.FileReceived += f => Ui(() => Toast.Pop("File from " + (phone ?? "the phone"), System.IO.Path.GetFileName(f) + " is in Downloads.", Look.Hero));
             pairTimer.Tick += delegate { if (DateTime.UtcNow > pairEnds) StopPair(); else if (countdown != null && !countdown.IsDisposed) countdown.Text = CountdownText(); };
             host.Start();
             Build();
@@ -270,7 +271,7 @@ namespace PocketDesk
             // settings
             var set = new Panel { BackColor = Look.Card };
             set.SetBounds(Look.S(16), y, Look.S(388), Look.S(112));
-            AddToggle(set, "Start with Windows", 12, AutoStart, v => AutoStart = v);
+            AddToggle(set, "Start with Windows, in the tray", 12, AutoStart, v => AutoStart = v);
             AddToggle(set, "Show a bar while a phone is connected", 58, store.ShowBar, v => { store.ShowBar = v; store.Save(); });
             Round(set, 18);
             page.Controls.Add(set);

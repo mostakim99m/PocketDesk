@@ -121,7 +121,9 @@ final class DeskView extends View {
             if (curShown && curX >= 0) {
                 PointF p = toView(curX, curY);
                 // the PC's pointer, at least as big as a finger can follow
-                float k = Math.max(scale() * fw / (float) sw, getResources().getDisplayMetrics().density * 0.75f);
+                // the PC's own size on the phone, but kept between a small and a finger-sized pointer
+                float dp = getResources().getDisplayMetrics().density;
+                float k = Math.max(dp * 0.42f, Math.min(dp * 0.62f, scale() * fw / (float) sw));
                 if (cursor != null) {
                     RectF d = new RectF(p.x - hotX * k, p.y - hotY * k, p.x + (cursor.getWidth() - hotX) * k, p.y + (cursor.getHeight() - hotY) * k);
                     c.drawBitmap(cursor, null, d, smooth);

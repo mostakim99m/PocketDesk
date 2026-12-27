@@ -2,6 +2,11 @@ package com.pocketdesk.app;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.Intent;
+import android.database.Cursor;
+import android.net.Uri;
+import android.provider.OpenableColumns;
+import java.io.InputStream;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.graphics.Rect;
@@ -35,7 +40,7 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
     private TextView status, info;
     private Button retry;
     private LinearLayout panel, keyBar;
-    private ImageButton menu;
+    private ImageButton handle;
     private Button modeBtn;
     private volatile Proto.Channel ch;
     private volatile Socket sock;
@@ -49,6 +54,7 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
     private Button screenBtn;
     private ClipboardManager clipboard;
     private String lastClip = "";
+    private final Audio audio = new Audio();
     private final boolean[] mods = new boolean[4];   // Ctrl, Alt, Shift, Win: held for the next key
     private final Button[] modBtns = new Button[4];
     private static final int[] MOD_VK = {0x11, 0x12, 0x10, 0x5B};
@@ -96,10 +102,11 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
         panel.setVisibility(View.GONE);
         root.addView(panel, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
 
-        menu = Look.icon(this, R.drawable.ic_menu, "Menu", 0x99000000, Color.WHITE, v -> togglePanel());
-        FrameLayout.LayoutParams mp = new FrameLayout.LayoutParams(Look.dp(this, 44), Look.dp(this, 44), Gravity.TOP | Gravity.END);
-        mp.setMargins(0, Look.dp(this, 10), Look.dp(this, 10), 0);
-        root.addView(menu, mp);
+        // a small tab at the top: pulls the menu down, and stays out of the way of the PC's screen
+        handle = Look.icon(this, R.drawable.ic_down, "Menu", 0x8C000000, Color.WHITE, v -> togglePanel());
+        FrameLayout.LayoutParams mp = new FrameLayout.LayoutParams(Look.dp(this, 52), Look.dp(this, 26), Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        root.addView(handle, mp);
+        if (landscape()) setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
 
         setContentView(root);
         immersive();
@@ -109,6 +116,8 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
             int kb = root.getRootView().getHeight() - r.bottom;
             if (kb < root.getRootView().getHeight() / 7) kb = 0;   // just the navigation bar
             if (col.getPaddingBottom() != kb) { col.setPadding(0, 0, 0, kb); desk.post(() -> { desk.clampPan(); desk.follow(); desk.invalidate(); }); }
+            boolean open = kb > 0;
+            if (open != imeShown) { imeShown = open; paintItems(); }   // closed with the phone's own button too
         });
         clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
         clipboard.addPrimaryClipChangedListener(this::phoneClip);
@@ -123,10 +132,11 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
     @Override public void onWindowFocusChanged(boolean has) { super.onWindowFocusChanged(has); if (has) { immersive(); phoneClip(); } }
 
     @Override protected void onStart() { super.onStart(); connect(); }
-    @Override protected void onStop() { disconnect(); super.onStop(); }
+    private boolean picking;   // the file picker is in front: stay connected
+    @Override protected void onStop() { if (!picking) disconnect(); super.onStop(); }
 
     @Override public void onBackPressed() {
-        if (panel.getVisibility() == View.VISIBLE) { panel.setVisibility(View.GONE); return; }
+        if (panel.getVisibility() == View.VISIBLE) { togglePanel(); return; }
         new AlertDialog.Builder(this).setTitle("Disconnect from " + pc.name + "?")
                 .setPositiveButton("Disconnect", (d, w) -> finish()).setNegativeButton("Stay", null).show();
     }
@@ -157,6 +167,7 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
                     status.setText("Connected. Waiting for the picture…");
                 });
                 send(new Proto.W(Proto.SETTINGS).u8(quality()).u16(1920).u8(monitor).done());
+                send(new Proto.W(Proto.SOUND).u8(sound() ? 1 : 0).done());
                 runOnUiThread(this::phoneClip);
                 Thread pinger = new Thread(this::pingLoop);
                 pinger.start();
@@ -193,7 +204,7 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
 
     private void close() { Socket s = sock; sock = null; if (s != null) try { s.close(); } catch (Exception ignored) { } }
 
-    private void disconnect() { running = false; close(); }
+    private void disconnect() { running = false; close(); audio.stop(); }
 
     private void pingLoop() {
         while (running && ch != null) {
@@ -261,6 +272,9 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
                 });
                 break;
             }
+            case Proto.AUDIO:
+                if (sound()) audio.packet(m, 1);
+                break;
             case Proto.NOTE:
                 Store.say(new String(m, 1, m.length - 1, StandardCharsets.UTF_8));
                 break;
@@ -440,7 +454,7 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
 
     private void toggleKeyboard() {
         InputMethodManager im = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
-        if (keys.hasFocus() && keyBar.getVisibility() == View.VISIBLE && imeShown) {
+        if (imeShown) {
             im.hideSoftInputFromWindow(keys.getWindowToken(), 0);
             imeShown = false;
         } else {
@@ -450,6 +464,7 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
             imeShown = true;
             keyBar.setVisibility(View.VISIBLE);
         }
+        paintItems();
     }
     private boolean imeShown;
 
@@ -494,19 +509,31 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
     private boolean paintModsLater;
 
     // ---------- menu ----------
+    private Button kbBtn, keysBtn, landBtn, soundBtn;
+
     private LinearLayout buildPanel() {
         LinearLayout p = new LinearLayout(this);
         p.setOrientation(LinearLayout.VERTICAL);
         p.setBackgroundColor(0xE6111827);
         int g = Look.dp(this, 10);
-        p.setPadding(g, g, Look.dp(this, 64), g);
+        p.setPadding(0, g, 0, g);
+        LinearLayout top = new LinearLayout(this);
+        top.setGravity(Gravity.CENTER_VERTICAL);
         info = Look.text(this, "", 13, false, Look.c(0xb8c4e0));
-        p.addView(info, Look.lp(this, -2, -2, 0, 4, 0, 0, 8));
+        top.addView(info, Look.lp(this, 0, -2, 1, 14, 0, 8, 0));
+        // tucks the menu away again
+        top.addView(Look.icon(this, R.drawable.ic_up, "Hide the menu", 0, Color.WHITE, v -> togglePanel()), Look.lp(this, 40, 40, 0, 0, 0, 8, 0));
+        p.addView(top, Look.lp(this, -1, -2, 0, 0, 0, 0, 6));
         LinearLayout row = new LinearLayout(this);
-        row.addView(item("Keyboard", v -> { togglePanel(); toggleKeyboard(); }));
-        row.addView(item("Keys", v -> { keyBar.setVisibility(keyBar.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE); togglePanel(); }));
+        row.setPadding(g, 0, g, 0);
+        kbBtn = item("Keyboard", v -> toggleKeyboard());
+        row.addView(kbBtn);
+        keysBtn = item("Keys", v -> { keyBar.setVisibility(keyBar.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE); paintItems(); });
+        row.addView(keysBtn);
         modeBtn = item(touchpad ? "Mode: Touchpad" : "Mode: Touch", v -> setMode(!touchpad));
         row.addView(modeBtn);
+        landBtn = item("Landscape", v -> setLandscape(!landscape()));
+        row.addView(landBtn);
         screenBtn = item("Screen 1", v -> {
             monitor = (monitor + 1) % Math.max(1, monitors);
             desk.zoom = 1; desk.panX = desk.panY = 0;
@@ -514,7 +541,10 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
         });
         screenBtn.setVisibility(View.GONE);
         row.addView(screenBtn);
-        row.addView(item("Fit", v -> { desk.zoom = 1; desk.panX = desk.panY = 0; desk.invalidate(); togglePanel(); }));
+        row.addView(item("Fit", v -> { desk.zoom = 1; desk.panX = desk.panY = 0; desk.invalidate(); }));
+        soundBtn = item("Sound", v -> setSound(!sound()));
+        row.addView(soundBtn);
+        row.addView(item("Send a file", v -> pickFile()));
         row.addView(item("Quality", v -> pickQuality()));
         row.addView(item("Help", v -> help()));
         row.addView(item("Disconnect", v -> finish()));
@@ -532,16 +562,35 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
         return b;
     }
 
+    /** Buttons that are on look on (keyboard open, keys shown, landscape, sound). */
+    private void paintItems() {
+        if (kbBtn == null) return;
+        Object[][] on = {{kbBtn, imeShown}, {keysBtn, keyBar.getVisibility() == View.VISIBLE}, {landBtn, landscape()}, {soundBtn, sound()}};
+        for (Object[] o : on) {
+            boolean b = (Boolean) o[1];
+            Look.paint((Button) o[0], b ? Look.c(0x8aaeff) : Look.c(0x26304a), b ? Look.c(0x0a1640) : Color.WHITE, 0);
+        }
+    }
+
     private void togglePanel() {
         boolean show = panel.getVisibility() != View.VISIBLE;
         panel.setVisibility(show ? View.VISIBLE : View.GONE);
-        if (show) showInfo();
+        handle.setVisibility(show ? View.GONE : View.VISIBLE);
+        if (show) { showInfo(); paintItems(); }
         if (paintModsLater) { paintModsLater = false; paintMods(); }
+    }
+
+    private boolean landscape() { return Store.prefs.getBoolean("landscape", false); }
+
+    private void setLandscape(boolean on) {
+        Store.prefs.edit().putBoolean("landscape", on).apply();
+        setRequestedOrientation(on ? android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE : android.content.pm.ActivityInfo.SCREEN_ORIENTATION_FULL_USER);
+        paintItems();
     }
 
     private void showInfo() {
         if (info == null) return;
-        info.setText(pc.name + (ch != null ? "  ·  " + how + (lagMs >= 0 ? "  ·  " + lagMs + " ms" : "") : "") + "  ·  " + (touchpad ? "Touchpad" : "Touch") + " mode");
+        info.setText(pc.name + (ch != null ? "  ·  " + how + (lagMs >= 0 ? "  ·  " + lagMs + " ms" : "") : ""));
     }
 
     private void setMode(boolean pad) {
@@ -568,6 +617,67 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
                 + "Touchpad mode\n• Slide: move the pointer\n• Tap: click\n• Tap, then touch again and move: drag\n\n"
                 + "Both\n• Two fingers up or down: scroll\n• Two-finger tap: right-click\n• Pinch: zoom in and out\n• Keyboard and Keys: type, and Ctrl, Alt, Win, arrows, F-keys, Ctrl+Alt+Del\n• Text you copy on the phone or the PC can be pasted on the other")
                 .setPositiveButton("OK", null).show();
+    }
+
+    // ---------- sound ----------
+    private boolean sound() { return Store.prefs.getBoolean("sound", false); }
+
+    private void setSound(boolean on) {
+        Store.prefs.edit().putBoolean("sound", on).apply();
+        post(new Proto.W(Proto.SOUND).u8(on ? 1 : 0).done());
+        if (!on) audio.stop();
+        paintItems();
+    }
+
+    // ---------- files to the PC ----------
+    private static final int PICK = 7;
+
+    private void pickFile() {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        try { picking = true; startActivityForResult(i, PICK); } catch (Exception e) { picking = false; Store.say("No file picker on this phone"); }
+    }
+
+    @Override protected void onActivityResult(int req, int res, Intent data) {
+        super.onActivityResult(req, res, data);
+        if (req == PICK) picking = false;
+        if (req != PICK || res != RESULT_OK || data == null) return;
+        final List<Uri> files = new ArrayList<>();
+        if (data.getClipData() != null) for (int i = 0; i < data.getClipData().getItemCount(); i++) files.add(data.getClipData().getItemAt(i).getUri());
+        else if (data.getData() != null) files.add(data.getData());
+        new Thread(() -> { for (Uri u : files) sendFile(u); }).start();
+    }
+
+    private static int fileNo;
+
+    /** Sends one file in pieces; the PC puts it in Downloads and says so. */
+    private void sendFile(Uri u) {
+        String name = "file"; long size = -1;
+        try (Cursor c = getContentResolver().query(u, null, null, null, null)) {
+            if (c != null && c.moveToFirst()) {
+                int n = c.getColumnIndex(OpenableColumns.DISPLAY_NAME), s = c.getColumnIndex(OpenableColumns.SIZE);
+                if (n >= 0) name = c.getString(n);
+                if (s >= 0 && !c.isNull(s)) size = c.getLong(s);
+            }
+        } catch (Exception ignored) { }
+        int id = ++fileNo;
+        final String shown = name;
+        Store.say("Sending " + shown + " to " + pc.name + "…");
+        for (int i = 0; i < 150 && ch == null && running; i++) SystemClock.sleep(100);   // connecting again
+        try (InputStream in = getContentResolver().openInputStream(u)) {
+            if (in == null || ch == null) throw new Exception();
+            send(new Proto.W(Proto.FILE_BEGIN).u32(id).u64(size).str(name).done());
+            byte[] buf = new byte[48 * 1024];
+            int r;
+            while ((r = in.read(buf)) > 0) {
+                if (ch == null) throw new Exception();
+                Proto.W w = new Proto.W(Proto.FILE_DATA).u32(id);
+                w.b.write(buf, 0, r);
+                send(w.done());
+            }
+            send(new Proto.W(Proto.FILE_END).u32(id).done());
+        } catch (Exception e) {
+            Store.say("Could not send " + shown);
+        }
     }
 
     /** Text copied on the phone goes to the PC's clipboard (when the phone lets the app read it: in front). */

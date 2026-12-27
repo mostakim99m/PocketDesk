@@ -169,6 +169,7 @@ namespace PocketDesk
         event Action<string> Disconnected;
         event Action DevicesChanged;
         event Action<string> Problem;
+        event Action<string> FileReceived;
         bool Installed { get; }
         void Start();
         string StartPairing();
@@ -186,6 +187,7 @@ namespace PocketDesk
         public event Action<string> Disconnected { add { h.Disconnected += value; } remove { h.Disconnected -= value; } }
         public event Action DevicesChanged { add { h.DevicesChanged += value; } remove { h.DevicesChanged -= value; } }
         public event Action<string> Problem { add { h.Problem += value; } remove { h.Problem -= value; } }
+        public event Action<string> FileReceived { add { h.FileReceived += value; } remove { h.FileReceived -= value; } }
         public bool Installed { get { return false; } }
         public void Start() { h.Start(); }
         public string StartPairing() { return h.StartPairing(); }
@@ -209,6 +211,7 @@ namespace PocketDesk
             h.Disconnected += w => { phone = null; Tell("E disconnected\t" + w); };
             h.DevicesChanged += () => Tell("E devices");
             h.Problem += m => Tell("E problem\t" + m);
+            h.FileReceived += f => Tell("E file\t" + f);
         }
 
         void Tell(string line)
@@ -299,6 +302,7 @@ namespace PocketDesk
         public event Action<string> Disconnected;
         public event Action DevicesChanged;
         public event Action<string> Problem;
+        public event Action<string> FileReceived;
         public bool Installed { get { return true; } }
         NamedPipeClientStream pipe; StreamWriter w;
         readonly object gate = new object();
@@ -329,6 +333,7 @@ namespace PocketDesk
                         else if (f[0] == "E disconnected" && Disconnected != null) Disconnected(f.Length > 1 ? f[1] : "");
                         else if (f[0] == "E devices") new Thread(Refresh) { IsBackground = true }.Start();   // not here: this thread reads the answer
                         else if (f[0] == "E problem" && Problem != null) Problem(f.Length > 1 ? f[1] : "");
+                        else if (f[0] == "E file" && FileReceived != null && f.Length > 1) FileReceived(f[1]);
                     }
                 }
                 catch (Exception) { }

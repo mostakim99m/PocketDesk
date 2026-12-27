@@ -97,6 +97,9 @@ jobs:
           Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue
           if (Test-Path "$dir\crash.log") { Get-Content "$dir\crash.log"; Write-Error "crash.log was written"; exit 1 }
           if ($code -ne 0) { exit 1 }
+          $got = "$env:USERPROFILE\Downloads\pocketdesk-test.txt"
+          if ((Get-Content $got -Raw) -ne 'hello world') { Write-Error "the file from the phone is wrong"; exit 1 }
+          "file from the phone: OK"; Remove-Item "$env:USERPROFILE\Downloads\pocketdesk-test*.txt"
           # a small copy of the first picture, in the log, to look at
           Add-Type -AssemblyName System.Drawing
           $img = [System.Drawing.Image]::FromFile((Resolve-Path ci-out\first-frame.jpg))
@@ -160,6 +163,7 @@ jobs:
           Start-Sleep -Seconds 2
           if (Get-Service PocketDesk -ErrorAction SilentlyContinue) { Write-Error "the uninstaller left the service"; exit 1 }
           if ($code -ne 0) { Write-Error "the installed version did not work"; exit 1 }
+          Get-ChildItem "$env:USERPROFILE\Downloads\pocketdesk-test*" | ForEach-Object { "installed: saved " + $_.Name }
           if ($lock -ne 0) { Write-Error "nothing came through with the screen locked"; exit 1 }
       - uses: actions/upload-artifact@v4
         with:
