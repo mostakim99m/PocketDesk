@@ -60,12 +60,6 @@ namespace PocketDesk
             }
         }
 
-        // TEMP trace for the lock-screen test
-        public static void Trace(string s)
-        {
-            try { System.IO.File.AppendAllText(System.IO.Path.Combine(Store.Dir, "trace.log"), DateTime.Now.ToString("HH:mm:ss.fff") + " [" + Thread.CurrentThread.Name + "] " + s + "\r\n"); } catch (Exception) { }
-        }
-
         public static void Log(Exception e)
         {
             try { System.IO.Directory.CreateDirectory(Store.Dir); System.IO.File.AppendAllText(System.IO.Path.Combine(Store.Dir, "crash.log"), DateTime.Now + "  " + e + "\r\n\r\n"); } catch (Exception) { }

@@ -142,7 +142,6 @@ jobs:
           java -cp ci-out\classes com.pocketdesk.app.PhoneTest c2c2c2c2 $dev ([Convert]::ToBase64String($key)) 47290 ci-out3
           $lock = $LASTEXITCODE
           if (Test-Path "$dir\crash.log") { Get-Content "$dir\crash.log" }
-          if (Test-Path "$dir\trace.log") { Get-Content "$dir\trace.log" | Where-Object { $_ -match 'info|frame|False|stuck [1-9]|Exception' } | Select-Object -Last 40 }
           Add-Type -AssemblyName System.Drawing
           foreach ($f in @('ci-out2', 'ci-out3')) {
             if (-not (Test-Path "$f\first-frame.jpg")) { continue }

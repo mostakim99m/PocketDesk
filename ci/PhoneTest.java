@@ -30,9 +30,14 @@ public class PhoneTest {
         int frames = 0, rects = 0, info = 0, cursor = 0, shapes = 0; long bytes = 0; int fw = 0, fh = 0;
         boolean saved = false, moved = false, typed = false;
         long end = System.currentTimeMillis() + 12000;
-        s.setSoTimeout(15000);
+        s.setSoTimeout(4000);
         while (System.currentTimeMillis() < end) {
-            byte[] m = ch.receive();
+            byte[] m;
+            try { m = ch.receive(); }
+            catch (java.net.SocketTimeoutException quiet) {   // nothing changes on the screen (the lock screen): nothing is sent
+                if (frames > 0) break;
+                throw quiet;
+            }
             switch (m[0]) {
                 case Proto.INFO:
                     info++; fw = Proto.u16(m, 5); fh = Proto.u16(m, 7);

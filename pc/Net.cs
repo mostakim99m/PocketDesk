@@ -355,13 +355,14 @@ namespace PocketDesk
         // ---------- the pointer: on its own, about 60 times a second, so it moves smoothly ----------
         void PointerLoop()
         {
-            long lastHandle = 0; int lastX = int.MinValue, lastY = int.MinValue; bool lastShown = false;
+            long lastHandle = 0; int lastX = int.MinValue, lastY = int.MinValue; bool lastShown = false; int n = 0;
             while (alive)
             {
                 Thread.Sleep(16);
+                if (n++ % 15 == 0) Desk.Follow();   // the pointer of the lock screen and UAC lives on their desktop
                 if (frameW <= 1) continue;
                 int px, py; bool shown; IntPtr ph;
-                if (!Pointer.Read(out px, out py, out shown, out ph)) { Program.Trace("no pointer"); continue; }
+                if (!Pointer.Read(out px, out py, out shown, out ph)) continue;
                 var r = Mon;
                 if (!r.Contains(px, py)) shown = false;   // on another monitor
                 int fx = (int)((long)(px - r.X) * frameW / r.Width), fy = (int)((long)(py - r.Y) * frameH / r.Height);
@@ -372,9 +373,7 @@ namespace PocketDesk
                         lastHandle = ph.ToInt64();
                         try
                         {
-                            Program.Trace("picture");
                             int hx, hy; byte[] png = Pointer.Picture(ph, out hx, out hy);
-                            Program.Trace("picture done");
                             ch.Send(new Msg(Kind.CursorShape).U16(hx).U16(hy).Bytes(png).Done());
                         }
                         catch (Exception) { }
@@ -415,7 +414,6 @@ namespace PocketDesk
                 {
                     // the lock screen and UAC prompts are other desktops: follow them, and send a whole new picture
                     string now = Desk.Follow();
-                    Program.Trace("desk " + now + " stuck " + Desk.Stuck);
                     if (now != null && Desk.Stuck != 0) { Send(new Msg(Kind.Note).Str("Moving to the " + now + " screen (" + Desk.Stuck + ")").Done()); Thread.Sleep(500); return true; }
                     if (now != null && now != desk) { desk = now; if (d != null) d.Reset(); }
 
@@ -435,7 +433,6 @@ namespace PocketDesk
                         d = new Differ(fw, fh, g.Stride);
                         monX = mr.X; monY = mr.Y; monW = mr.Width; monH = mr.Height;
                         frameW = fw; frameH = fh;
-                        Program.Trace("info " + fw + "x" + fh);
                         ch.Send(new Msg(Kind.Info).U16(mr.Width).U16(mr.Height).U16(fw).U16(fh).U8(mi).U8(mons.Count).Str(host.PcName).Done());
                     }
                     if (refresh) { refresh = false; d.Reset(); }
@@ -446,10 +443,7 @@ namespace PocketDesk
                         if (sent.Count >= 2) { Monitor.Wait(flight, 30); if (sent.Count >= 2) { DropLost(); continue; } }
                     }
 
-                    Program.Trace("grab");
-                    bool grabbed = g.Grab();
-                    Program.Trace("grabbed " + grabbed);
-                    if (!grabbed)
+                    if (!g.Grab())
                     {
                         if (!failNoted) { failNoted = true; Send(new Msg(Kind.Note).Str("The " + (now ?? "current") + " screen cannot be read (" + Marshal.GetLastWin32Error() + ")").Done()); }
                         Thread.Sleep(200); continue;
@@ -472,7 +466,6 @@ namespace PocketDesk
                     }
                     lock (flight) sent[frameNo] = Environment.TickCount;
                     ch.Send(msg.Done());
-                    Program.Trace("frame sent " + frameNo + " parts " + rects.Count);
 
                     if (quality == 0 && Environment.TickCount - tuneAt > 1000) { tuneAt = Environment.TickCount; Tune(); }
                     Thread.Sleep(15);
