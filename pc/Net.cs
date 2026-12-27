@@ -86,6 +86,7 @@ namespace PocketDesk
         /// A file from the phone was saved here.
         public event Action<string> FileReceived;
         public bool AutoPrivacy { get { return store.Privacy; } set { store.Privacy = value; store.Save(); } }
+        public int PrivacyLook { get { return store.PrivacyLook == 1 ? 1 : 2; } set { store.PrivacyLook = value; store.Save(); } }
         public void Received(string path) { var f = FileReceived; if (f != null) f(path); }
 
         public Host(Store s) { store = s; }
@@ -262,7 +263,7 @@ namespace PocketDesk
         {
             if (on)
             {
-                privacy.Show(Name);
+                privacy.Show(Name, host.PrivacyLook);
                 if (!privacy.Block(true)) Send(new Msg(Kind.Note).Str("Privacy screen is on. The PC's own keyboard and mouse still work: blocking them needs the installed version.").Done());
             }
             else { privacy.Block(false); privacy.Hide(); }

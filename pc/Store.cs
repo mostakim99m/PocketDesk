@@ -25,6 +25,7 @@ namespace PocketDesk
     {
         public string PcId = "", Theme = "system";
         public int Port = 47290;
+        public int PrivacyLook = 2;   // the privacy screen's look: 1 a message saying who uses the PC, 2 a clock like a lock screen
         public bool ShowBar = true, Started, Privacy;   // Privacy: the privacy screen comes on by itself when a phone connects   // Started: has run once (Start with Windows is turned on then)
         public List<Device> Devices = new List<Device>();
 

@@ -270,10 +270,30 @@ namespace PocketDesk
 
             // settings
             var set = new Panel { BackColor = Look.Card };
-            set.SetBounds(Look.S(16), y, Look.S(388), Look.S(158));
+            set.SetBounds(Look.S(16), y, Look.S(388), Look.S(204));
             AddToggle(set, "Start with Windows, in the tray", 12, AutoStart, v => AutoStart = v);
             AddToggle(set, "Show a bar while a phone is connected", 58, store.ShowBar, v => { store.ShowBar = v; store.Save(); });
             AddToggle(set, "Privacy screen when a phone connects", 104, host.Privacy, v => host.Privacy = v);
+            Say(set, "Privacy screen look", 15, false, 20, 160, 180, 24, Look.Ink);
+            var looks = new[] { new Btn("Message", 14, false), new Btn("Clock", 14, false) };
+            Action paint = () =>
+            {
+                for (int i = 0; i < 2; i++)
+                {
+                    bool on = host.PrivacyLook == i + 1;
+                    looks[i].Face = on ? Look.Main : Color.Empty; looks[i].Border = on ? Color.Empty : Look.Line;
+                    looks[i].ForeColor = on ? Look.On : Look.Ink; looks[i].Invalidate();
+                }
+            };
+            for (int i = 0; i < 2; i++)
+            {
+                int n = i + 1;
+                looks[i].Radius = 16;
+                looks[i].SetBounds(Look.S(198 + i * 88), Look.S(154), Look.S(82), Look.S(34));
+                looks[i].Click += delegate { host.PrivacyLook = n; paint(); };
+                set.Controls.Add(looks[i]);
+            }
+            paint();
             Round(set, 18);
             page.Controls.Add(set);
             y = set.Bottom + Look.S(10);
