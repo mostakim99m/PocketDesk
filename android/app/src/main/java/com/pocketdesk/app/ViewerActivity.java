@@ -20,6 +20,7 @@ import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.Button;
@@ -576,6 +577,7 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
 
     private LinearLayout buildKeyBar() {
         LinearLayout row = new LinearLayout(this);
+        final LinearLayout row1 = row;
         int p = Look.dp(this, 6);
         row.setPadding(p, p, p, p);
         String[] modNames = {"Ctrl", "Alt", "Shift", "Win"};
@@ -596,6 +598,9 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
             // arrows are drawn: some phones' bold font shows the arrow characters as other letters (IJ, ij, ’, ŉ)
             row.addView(Look.icon(this, (Integer) k[0], arrowNames[vk - 0x25], Look.c(0x26304a), Color.WHITE, v -> key(vk)), Look.lp(this, 48, 40, 0, 0, 0, 6, 0));
         }
+        LinearLayout row2 = new LinearLayout(this);
+        row2.setPadding(p, 0, p, p);
+        row = row2;   // the rest: a second line in portrait
         row.addView(smallKey("Ctrl+Alt+Del", v -> post(new Proto.W(Proto.ACTION).u8(1).done())), Look.lp(this, -2, 40, 0, 0, 0, 6, 0));
         row.addView(smallKey("Alt+Tab", v -> combo(0x12, 0x09)), Look.lp(this, -2, 40, 0, 0, 0, 6, 0));
         row.addView(smallKey("Win+D", v -> combo(0x5B, 0x44)), Look.lp(this, -2, 40, 0, 0, 0, 6, 0));
@@ -604,14 +609,37 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
         row.addView(smallKey("Undo", v -> combo(0x11, 0x5A)), Look.lp(this, -2, 40, 0, 0, 0, 6, 0));
         for (int f = 1; f <= 12; f++) { final int vk = 0x6F + f; row.addView(smallKey("F" + f, v -> key(vk)), Look.lp(this, -2, 40, 0, 0, 0, 6, 0)); }
         row.addView(smallKey("PrtSc", v -> key(0x2C)), Look.lp(this, -2, 40, 0, 0, 0, 6, 0));
+        keysB = row2;
+        keysLine = new LinearLayout(this);
+        keysLine.addView(row1);
         HorizontalScrollView hs = new HorizontalScrollView(this);
         hs.setHorizontalScrollBarEnabled(false);
-        hs.addView(row);
+        hs.addView(keysLine);
+        keysScrollB = new HorizontalScrollView(this);
+        keysScrollB.setHorizontalScrollBarEnabled(false);
         LinearLayout wrap = new LinearLayout(this);
+        wrap.setOrientation(LinearLayout.VERTICAL);
         wrap.setBackgroundColor(Look.c(0x111827));
         wrap.addView(hs, new LinearLayout.LayoutParams(-1, -2));
+        wrap.addView(keysScrollB, new LinearLayout.LayoutParams(-1, -2));
+        keysLines(false);
         paintModsLater = true;
         return wrap;
+    }
+    private LinearLayout keysLine, keysB;
+    private HorizontalScrollView keysScrollB;
+
+    /** Two lines of keys in portrait with the keyboard away (there is room below the picture), else one line. */
+    private void keysLines(boolean two) {
+        if (keysB == null) return;
+        ViewGroup want = two ? keysScrollB : keysLine;
+        if (keysB.getParent() != want) {
+            if (keysB.getParent() != null) ((ViewGroup) keysB.getParent()).removeView(keysB);
+            want.addView(keysB);
+            int p = Look.dp(this, 6);
+            keysB.setPadding(two ? p : 0, two ? 0 : p, p, p);
+        }
+        keysScrollB.setVisibility(two ? View.VISIBLE : View.GONE);
     }
     private boolean paintModsLater;
 
@@ -676,6 +704,7 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
         if (keyBar == null) return;
         LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) keyBar.getLayoutParams();
         int m = imeShown && coverHeight() > 0 ? Look.dp(this, 48) : 0;
+        keysLines(!imeShown && getResources().getConfiguration().orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT);
         if (lp.bottomMargin != m) { lp.bottomMargin = m; keyBar.setLayoutParams(lp); }
     }
 
