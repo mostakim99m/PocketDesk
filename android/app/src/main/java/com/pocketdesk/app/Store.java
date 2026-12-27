@@ -40,11 +40,20 @@ final class Store {
     }
 
     static byte[] deviceId() { return Base64.decode(prefs.getString("device", ""), Base64.NO_WRAP); }
+    /** The phone's own name (Settings > About phone, e.g. "Infinix HOT 10"), else brand and model. The maker's
+     *  full company name ("INFINIX MOBILITY LIMITED") is left out: it made the name far too long. */
     static String phoneName() {
-        String m = Build.MODEL == null ? "Phone" : Build.MODEL;
-        String b = Build.MANUFACTURER == null ? "" : Build.MANUFACTURER;
-        if (!b.isEmpty() && !m.toLowerCase().startsWith(b.toLowerCase())) m = Character.toUpperCase(b.charAt(0)) + b.substring(1) + " " + m;
-        return m;
+        String n = null;
+        try { n = android.provider.Settings.Global.getString(app.getContentResolver(), "device_name"); } catch (Exception ignored) { }
+        if (n == null || n.trim().isEmpty()) {
+            String m = Build.MODEL == null ? "Phone" : Build.MODEL.trim();
+            String b = Build.BRAND == null || Build.BRAND.trim().isEmpty() ? (Build.MANUFACTURER == null ? "" : Build.MANUFACTURER) : Build.BRAND;
+            b = b.trim().split("\\s+")[0];   // first word only
+            if (!b.isEmpty() && !m.toLowerCase().startsWith(b.toLowerCase())) m = Character.toUpperCase(b.charAt(0)) + b.substring(1).toLowerCase() + " " + m;
+            n = m;
+        }
+        n = n.trim();
+        return n.length() > 32 ? n.substring(0, 32).trim() : n;
     }
 
     static void load() {
