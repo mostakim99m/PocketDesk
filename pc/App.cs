@@ -414,6 +414,7 @@ namespace PocketDesk
         public Bar(string phone)
         {
             text = phone + " is connected";
+            Text = "PocketDesk bar";   // not shown; lets the privacy screen find it and stay above it
             FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false; TopMost = true; StartPosition = FormStartPosition.Manual;
             BackColor = Look.Hex(0x22408f); DoubleBuffered = true; AutoScaleMode = AutoScaleMode.None;
             Opacity = 0.88;

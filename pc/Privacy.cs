@@ -25,21 +25,37 @@ namespace PocketDesk
         [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, uint cmd);
         [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, System.Text.StringBuilder s, int n);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, System.Text.StringBuilder s, int n);
+        [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h, int attr, ref int value, int size);
+        delegate void WinEventProc(IntPtr hook, uint ev, IntPtr h, int obj, int child, uint thread, uint time);
+        [DllImport("user32.dll")] static extern IntPtr SetWinEventHook(uint min, uint max, IntPtr mod, WinEventProc p, uint pid, uint tid, uint flags);
+        [DllImport("user32.dll")] static extern bool UnhookWinEvent(IntPtr h);
 
-        /// Only Windows' own taskbar and Start menu are pushed under the cover. Other always-on-top windows (a lock
-        /// screen app such as FaceGuard, a break reminder such as EyeGuardian) stay above it: fighting them made both flicker.
-        static bool ShellAbove(IntPtr cover)
+        /// Windows kept under the cover: the taskbar, the Start menu, tooltips (the mouse moving over the desktop under
+        /// the cover shows them) and PocketDesk's own bar. Other always-on-top windows (a lock screen app such as
+        /// FaceGuard, a break reminder such as EyeGuardian) stay above it: fighting them made both flicker.
+        static bool KeepUnder(IntPtr h)
         {
             var sb = new System.Text.StringBuilder(128);
-            for (IntPtr h = GetWindow(cover, 3); h != IntPtr.Zero; h = GetWindow(h, 3))   // GW_HWNDPREV: the windows above
-            {
-                if (!IsWindowVisible(h)) continue;
-                sb.Length = 0; GetClassName(h, sb, sb.Capacity);
-                string c = sb.ToString();
-                if (c == "Shell_TrayWnd" || c == "Shell_SecondaryTrayWnd" || c == "Windows.UI.Core.CoreWindow" || c == "XamlExplorerHostIslandWindow") return true;
-            }
-            return false;
+            GetClassName(h, sb, sb.Capacity);
+            string c = sb.ToString();
+            if (c == "Shell_TrayWnd" || c == "Shell_SecondaryTrayWnd" || c == "Windows.UI.Core.CoreWindow" || c == "XamlExplorerHostIslandWindow"
+                || c == "tooltips_class32" || c == "SysShadow") return true;
+            sb.Length = 0; GetWindowText(h, sb, sb.Capacity);
+            return sb.ToString() == "PocketDesk bar";
         }
+
+        /// Puts the cover just above the highest window that belongs under it, so windows above that one keep their place.
+        static void Settle(IntPtr cover)
+        {
+            IntPtr top = IntPtr.Zero;
+            for (IntPtr h = GetWindow(cover, 3); h != IntPtr.Zero; h = GetWindow(h, 3))   // GW_HWNDPREV: the windows above
+                if (IsWindowVisible(h) && KeepUnder(h)) top = h;
+            if (top == IntPtr.Zero) return;
+            IntPtr prev = GetWindow(top, 3);
+            SetWindowPos(cover, prev == IntPtr.Zero ? new IntPtr(-1) : prev, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);
+        }
+        static WinEventProc shownProc;   // kept alive while the hook is in place
 
         Thread ui;
         volatile Form first;
@@ -90,8 +106,9 @@ namespace PocketDesk
             protected override void OnHandleCreated(EventArgs e)
             {
                 base.OnHandleCreated(e);
-                // a layered window shows nothing until it is given its opacity (in 1.5 the cover stayed invisible)
-                SetLayeredWindowAttributes(Handle, 0, 255, 2);
+                // transparent until its first picture is drawn (no white flash); Show() makes it opaque afterwards
+                SetLayeredWindowAttributes(Handle, 0, 0, 2);
+                int off = 1; DwmSetWindowAttribute(Handle, 3, ref off, 4);   // DWMWA_TRANSITIONS_FORCEDISABLED: no fade-in
                 SetWindowDisplayAffinity(Handle, 0x11);   // left out of screen pictures (Windows 10 2004 and newer)
             }
             protected override void OnPaint(PaintEventArgs e)
@@ -140,12 +157,15 @@ namespace PocketDesk
             {
                 string desk = Desk.Follow();
                 var covers = new System.Collections.Generic.List<Cover>();
-                foreach (var m in Monitors.All()) { var c = new Cover(m, phone, look); c.Show(); covers.Add(c); }
+                foreach (var m in Monitors.All()) { var c = new Cover(m, phone, look); c.Show(); c.Update(); covers.Add(c); }
+                foreach (var c in covers) SetLayeredWindowAttributes(c.Handle, 0, 255, 2);   // drawn: now opaque
                 first = covers[0];
-                // above the taskbar and the Start menu; other always-on-top programs are left alone
+                // the windows that belong under the cover go under it as soon as they show, and every 0.7 s to be sure
                 var t = new System.Windows.Forms.Timer { Interval = 700 };
-                t.Tick += delegate { foreach (var c in covers) if (ShellAbove(c.Handle)) SetWindowPos(c.Handle, new IntPtr(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010); };
+                t.Tick += delegate { foreach (var c in covers) Settle(c.Handle); };
                 t.Start();
+                shownProc = (hook, ev, h, obj, child, thread, time) => { if (obj == 0 && KeepUnder(h)) foreach (var c in covers) Settle(c.Handle); };
+                IntPtr shown = SetWinEventHook(0x8002, 0x8002, IntPtr.Zero, shownProc, 0, 0, 0);   // EVENT_OBJECT_SHOW, out of context
                 // the PC's own keys and clicks; Ctrl+Alt+Del (another desktop takes the input) lets them through again
                 mouseProc = OnMouse; keyProc = OnKey;
                 IntPtr mod = GetModuleHandle(null);
@@ -155,6 +175,7 @@ namespace PocketDesk
                 watch.Start();
                 Application.Run();
                 watch.Dispose();
+                if (shown != IntPtr.Zero) UnhookWinEvent(shown);
                 if (hm != IntPtr.Zero) UnhookWindowsHookEx(hm);
                 if (hk != IntPtr.Zero) UnhookWindowsHookEx(hk);
                 t.Dispose();
