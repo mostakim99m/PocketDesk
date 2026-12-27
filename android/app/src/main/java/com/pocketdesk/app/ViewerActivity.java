@@ -500,8 +500,7 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
             keys.reset();
             keys.requestFocus();
             im.showSoftInput(keys, InputMethodManager.SHOW_FORCED);
-            imeShown = true;
-            keyBar.setVisibility(View.VISIBLE);
+            imeShown = true;   // the Keys row is its own button: not opened with the keyboard
         }
         paintItems();
     }
