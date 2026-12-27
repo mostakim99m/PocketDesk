@@ -703,8 +703,10 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
     private void placeKeys() {
         if (keyBar == null) return;
         LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) keyBar.getLayoutParams();
-        int m = imeShown && coverHeight() > 0 ? Look.dp(this, 48) : 0;
-        keysLines(!imeShown && getResources().getConfiguration().orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT);
+        boolean portrait = getResources().getConfiguration().orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT;
+        // only in portrait does Gboard leave its top strip out of the measure; in landscape it counts it
+        int m = portrait && imeShown && coverHeight() > 0 ? Look.dp(this, 48) : 0;
+        keysLines(!imeShown && portrait);
         if (lp.bottomMargin != m) { lp.bottomMargin = m; keyBar.setLayoutParams(lp); }
     }
 
