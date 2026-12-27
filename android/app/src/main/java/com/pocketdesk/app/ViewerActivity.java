@@ -13,6 +13,7 @@ import android.graphics.Rect;
 import android.content.Context;
 import android.graphics.Color;
 import android.graphics.PointF;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.view.Gravity;
@@ -145,11 +146,12 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
 
         setContentView(root);
         immersive();
+        // a floating keyboard comes and goes without any layout change: look now and then (Android 11+)
+        if (Build.VERSION.SDK_INT >= 30) root.post(new Runnable() { @Override public void run() { syncIme(); if (!isFinishing()) root.postDelayed(this, 600); } });
         root.getViewTreeObserver().addOnGlobalLayoutListener(() -> {
             int kb = coverHeight();
             if (col.getPaddingBottom() != kb) { col.setPadding(0, 0, 0, kb); desk.post(() -> { desk.clampPan(); desk.follow(); desk.invalidate(); }); }
-            boolean open = kbHeight() > 0;
-            if (open != imeShown) { imeShown = open; paintItems(); }   // closed with the phone's own button too
+            syncIme();
         });
         clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
         clipboard.addPrimaryClipChangedListener(this::phoneClip);
@@ -502,7 +504,25 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
         }
         paintItems();
     }
-    private boolean imeShown;
+    private boolean imeShown, wasTall;
+
+    /** Keeps the Keyboard button in step with the keyboard. Android 11 and newer say whether it shows, floating
+     *  ones (Gboard in landscape) too. Older phones only show a docked keyboard taking room, so there only a change
+     *  of that counts: a floating keyboard takes no room, and the button keeps what it was told. */
+    private void syncIme() {
+        boolean open;
+        if (Build.VERSION.SDK_INT >= 30) {
+            android.view.WindowInsets in = root.getRootWindowInsets();
+            if (in == null) return;
+            open = in.isVisible(android.view.WindowInsets.Type.ime());
+        } else {
+            boolean tall = kbHeight() > 0;
+            if (tall == wasTall) return;
+            wasTall = tall;
+            open = tall;
+        }
+        if (open != imeShown) { imeShown = open; paintItems(); }
+    }
     private FrameLayout root;
 
     /** How much of this window the keyboard covers (0 when the phone already made the window smaller for it). */
@@ -633,10 +653,8 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
         panel.setVisibility(show ? View.VISIBLE : View.GONE);
         handle.setVisibility(show ? View.GONE : View.VISIBLE);
         if (show) {
-            // the Keyboard button shows whether the keyboard is open right now, not what was last noted
-            imeShown = kbHeight() > 0;
+            syncIme();
             showInfo(); paintItems();
-            panel.postDelayed(() -> { boolean open = kbHeight() > 0; if (open != imeShown) { imeShown = open; paintItems(); } }, 300);
         }
         if (paintModsLater) { paintModsLater = false; paintMods(); }
     }
