@@ -112,7 +112,9 @@ jobs:
               if ($r[2] - $r[0] -ge 1000) { "window {0}x{1} layered={2} alpha={3}" -f ($r[2]-$r[0]), ($r[3]-$r[1]), $layered, $a | Write-Host; if ($layered -and $a -eq 255) { $script:covers++ } }
             }
             $true }
-          [W.C]::EnumWindows($cb, [IntPtr]::Zero) | Out-Null
+          # look again for a few seconds if it is not there yet (a slow machine), and say when it was seen
+          for ($try = 0; $try -lt 8 -and $covers -lt 1; $try++) { if ($try) { Start-Sleep -Seconds 1 }; [W.C]::EnumWindows($cb, [IntPtr]::Zero) | Out-Null }
+          "cover looked for $try time(s)"
           $jp.WaitForExit(); Get-Content ci-out\phone.txt
           $code = $jp.ExitCode
           if ($covers -lt 1) {
