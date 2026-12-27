@@ -31,6 +31,12 @@ namespace PocketDesk
         [DllImport("user32.dll")] static extern IntPtr SetWinEventHook(uint min, uint max, IntPtr mod, WinEventProc p, uint pid, uint tid, uint flags);
         [DllImport("user32.dll")] static extern bool UnhookWinEvent(IntPtr h);
         [DllImport("user32.dll")] static extern int GetWindowThreadProcessId(IntPtr h, out int pid);
+        [DllImport("Magnification.dll")] static extern bool MagInitialize();
+        [DllImport("Magnification.dll")] static extern bool MagUninitialize();
+        [DllImport("Magnification.dll")] static extern bool MagShowSystemCursor(bool show);
+
+        /// The mouse pointer is hidden on the PC's monitors while the cover shows: the phone moves it, and a pointer
+        /// moving over the cover told the people at the PC what was being done. The phone still gets and draws it.
 
         static readonly System.Collections.Generic.Dictionary<int, bool> shellPid = new System.Collections.Generic.Dictionary<int, bool>();
         /// Windows of explorer.exe: the taskbar and Start, and what shell add-ons such as StartAllBack put there.
@@ -176,11 +182,21 @@ namespace PocketDesk
                 foreach (var c in covers) SetLayeredWindowAttributes(c.Handle, 0, 255, 2);   // drawn: now opaque
                 first = covers[0];
                 // the windows that belong under the cover go under it as soon as they show, and every 0.7 s to be sure
-                var t = new System.Windows.Forms.Timer { Interval = 700 };
+                var t = new System.Windows.Forms.Timer { Interval = 250 };
                 t.Tick += delegate { foreach (var c in covers) Settle(c.Handle); };
                 t.Start();
-                shownProc = (hook, ev, h, obj, child, thread, time) => { if (obj == 0 && KeepUnder(h)) foreach (var c in covers) Settle(c.Handle); };
+                // a window shown, windows reordered (the taskbar comes forward when the pointer nears Start), or a new
+                // foreground window: put the cover back above what belongs under it at once
+                shownProc = (hook, ev, h, obj, child, thread, time) =>
+                {
+                    if (ev == 0x8002 && (obj != 0 || !KeepUnder(h))) return;
+                    foreach (var c in covers) Settle(c.Handle);
+                };
                 IntPtr shown = SetWinEventHook(0x8002, 0x8002, IntPtr.Zero, shownProc, 0, 0, 0);   // EVENT_OBJECT_SHOW, out of context
+                IntPtr order = SetWinEventHook(0x8004, 0x8004, IntPtr.Zero, shownProc, 0, 0, 0);   // EVENT_OBJECT_REORDER
+                IntPtr fore = SetWinEventHook(0x0003, 0x0003, IntPtr.Zero, shownProc, 0, 0, 0);    // EVENT_SYSTEM_FOREGROUND
+                bool mag = false;
+                try { mag = MagInitialize(); if (mag) MagShowSystemCursor(false); } catch (Exception) { mag = false; }
                 // the PC's own keys and clicks; Ctrl+Alt+Del (another desktop takes the input) lets them through again
                 mouseProc = OnMouse; keyProc = OnKey;
                 IntPtr mod = GetModuleHandle(null);
@@ -191,6 +207,9 @@ namespace PocketDesk
                 Application.Run();
                 watch.Dispose();
                 if (shown != IntPtr.Zero) UnhookWinEvent(shown);
+                if (order != IntPtr.Zero) UnhookWinEvent(order);
+                if (fore != IntPtr.Zero) UnhookWinEvent(fore);
+                if (mag) { try { MagShowSystemCursor(true); MagUninitialize(); } catch (Exception) { } }
                 if (hm != IntPtr.Zero) UnhookWindowsHookEx(hm);
                 if (hk != IntPtr.Zero) UnhookWindowsHookEx(hk);
                 t.Dispose();
