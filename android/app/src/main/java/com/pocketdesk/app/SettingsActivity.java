@@ -42,6 +42,7 @@ public class SettingsActivity extends Activity {
         choice("Picture quality", "quality", new String[]{"auto", "high", "balanced", "low"}, new String[]{"Auto", "High", "Medium", "Low"}, false);
         flag("Sound from the PC", "sound", false, "Off", "On");
         flag("Screen direction", "landscape", false, "Turns with phone", "Always sideways");
+        flag("Privacy screen on the PC", "privacy", false, "Off", "On when connected");
 
         LinearLayout g = group();
         g.addView(Look.text(this, "Away from home", 16, true, Look.ink), Look.lp(this, -1, -2, 0, 0, 6, 0, 0));
@@ -111,7 +112,7 @@ public class SettingsActivity extends Activity {
                 "Touch mode\n• Tap: click there\n• Touch and hold: right-click\n• Touch, hold, then move: drag (select text, move windows)\n• Slide one finger: move the pointer\n\n"
                 + "Touchpad mode\n• Slide: move the pointer\n• Tap: click\n• Tap, then touch again and move: drag\n\n"
                 + "Both\n• Two fingers up or down: scroll\n• Two-finger tap: right-click\n• Pinch: zoom in and out\n• Keyboard and Keys: type, and Ctrl, Alt, Win, arrows, F-keys, Ctrl+Alt+Del\n• Text you copy on the phone or the PC can be pasted on the other\n\n"
-                + "Menu (the tab at the top)\n• Mode: touch or touchpad\n• Fit to screen: the whole screen again after zooming\n• Send a file: into Downloads on the PC\n• Privacy screen: the PC's monitors are covered while you use it from here\n\nSettings (on the first screen): sound, screen direction, picture quality\n• The tab can be slid left or right")
+                + "Menu (the tab at the top)\n• Mode: touch or touchpad\n• Fit to screen: the whole screen again after zooming\n• Landscape: keep the screen sideways\n• Send a file: into Downloads on the PC\n\nSettings (on the first screen): sound, screen direction, picture quality, and the privacy screen (the PC's monitors are covered while you use it from here)\n• The tab can be slid left or right")
                 .setPositiveButton("OK", null).show();
     }
 }

@@ -33,11 +33,11 @@ Install [Tailscale](https://tailscale.com) on the PC and on the phone, signed in
 | Scroll | Two fingers up or down | Two fingers up or down |
 | Zoom | Pinch | Pinch |
 
-The small tab at the top of the screen pulls down the menu with the keyboard, a row of keys (Ctrl, Alt, Win, arrows, F1–F12, Ctrl+Alt+Del …), the mode, the monitor, Fit to screen, Send a file, Privacy screen and Disconnect. Sound, screen direction and picture quality are in Settings on the first screen.
+The small tab at the top of the screen pulls down the menu with the keyboard, a row of keys (Ctrl, Alt, Win, arrows, F1–F12, Ctrl+Alt+Del …), the mode, Landscape, the monitor, Fit to screen, Send a file and Disconnect. Sound, screen direction, picture quality and the privacy screen are in Settings on the first screen.
 
 Text copied on the phone can be pasted on the PC, and the other way round (Settings › Share the clipboard).
 
-**Sound** in Settings plays what the PC plays on the phone; the PC's speakers are turned down meanwhile and come back when it stops. **Send a file** puts files from the phone into Downloads on the PC. **Privacy screen** covers the PC's monitors while you use it from the phone, with a clock like a lock screen or a message saying who is using it (chosen in the PC app's settings); the PC's own keyboard and mouse are off meanwhile (Ctrl+Alt+Del on the PC ends that).
+**Sound** in Settings plays what the PC plays on the phone; the PC's speakers are turned down meanwhile and come back when it stops. **Send a file** puts files from the phone into Downloads on the PC. **Privacy screen** (in Settings on the phone, or in the PC app) covers the PC's monitors while you use it from the phone, with a clock like a lock screen or a message saying who is using it (chosen in the PC app's settings); the PC's own keyboard and mouse are off meanwhile (Ctrl+Alt+Del on the PC ends that).
 
 ## Lock screen and UAC
 

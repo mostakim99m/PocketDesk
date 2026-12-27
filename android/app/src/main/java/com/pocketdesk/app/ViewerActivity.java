@@ -202,7 +202,8 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
                 });
                 send(new Proto.W(Proto.SETTINGS).u8(quality()).u16(1920).u8(monitor).done());
                 send(new Proto.W(Proto.SOUND).u8(sound() ? 1 : 0).done());
-                if (privacy) send(new Proto.W(Proto.ACTION).u8(2).u8(1).done());   // connected again: still private
+                // the privacy screen comes on when Settings says so (or stays on after a reconnect)
+                if (privacy || Store.prefs.getBoolean("privacy", false)) send(new Proto.W(Proto.ACTION).u8(2).u8(1).done());
                 runOnUiThread(this::phoneClip);
                 Thread pinger = new Thread(this::pingLoop);
                 pinger.start();
@@ -309,7 +310,6 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
             }
             case Proto.PRIVACY_STATE:
                 privacy = m.length > 1 && m[1] != 0;
-                runOnUiThread(this::paintItems);
                 break;
             case Proto.AUDIO:
                 if (sound()) audio.packet(m, 1);
@@ -548,7 +548,7 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
     private boolean paintModsLater;
 
     // ---------- menu ----------
-    private Button kbBtn, keysBtn, privBtn;
+    private Button kbBtn, keysBtn, landBtn;
     private boolean privacy;
 
     private LinearLayout buildPanel() {
@@ -572,6 +572,8 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
         row.addView(keysBtn);
         modeBtn = item(touchpad ? "Mode: Touchpad" : "Mode: Touch", v -> setMode(!touchpad));
         row.addView(modeBtn);
+        landBtn = item("Landscape", v -> setLandscape(!landscape()));
+        row.addView(landBtn);
         screenBtn = item("Screen 1", v -> {
             monitor = (monitor + 1) % Math.max(1, monitors);
             desk.zoom = 1; desk.panX = desk.panY = 0;
@@ -581,8 +583,6 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
         row.addView(screenBtn);
         row.addView(item("Fit to screen", v -> { desk.zoom = 1; desk.panX = desk.panY = 0; desk.invalidate(); }));
         row.addView(item("Send a file", v -> pickFile()));
-        privBtn = item("Privacy screen", v -> setPrivacy(!privacy));
-        row.addView(privBtn);
         // used now and then: Sound, screen direction, picture quality and the help are in Settings (main screen)
         row.addView(item("Disconnect", v -> finish()));
         HorizontalScrollView hs = new HorizontalScrollView(this);
@@ -602,7 +602,7 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
     /** Buttons that are on look on (keyboard open, keys shown, landscape, sound). */
     private void paintItems() {
         if (kbBtn == null) return;
-        Object[][] on = {{kbBtn, imeShown}, {keysBtn, keyBar.getVisibility() == View.VISIBLE}, {privBtn, privacy}};
+        Object[][] on = {{kbBtn, imeShown}, {keysBtn, keyBar.getVisibility() == View.VISIBLE}, {landBtn, landscape()}};
         for (Object[] o : on) {
             boolean b = (Boolean) o[1];
             Look.paint((Button) o[0], b ? Look.c(0x8aaeff) : Look.c(0x26304a), b ? Look.c(0x0a1640) : Color.WHITE, 0);
@@ -635,10 +635,10 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
     }
 
 
-    // ---------- privacy screen: the PC's monitors go dark, the phone still sees and uses it ----------
-    private void setPrivacy(boolean on) {
-        privacy = on;
-        post(new Proto.W(Proto.ACTION).u8(2).u8(on ? 1 : 0).done());
+    /** Sideways or turning with the phone; also kept as the Screen direction setting. */
+    private void setLandscape(boolean on) {
+        Store.prefs.edit().putBoolean("landscape", on).apply();
+        setRequestedOrientation(on ? android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE : android.content.pm.ActivityInfo.SCREEN_ORIENTATION_FULL_USER);
         paintItems();
     }
 
