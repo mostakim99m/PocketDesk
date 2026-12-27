@@ -182,7 +182,7 @@ namespace PocketDesk
             var ci = new CURSORINFO { cbSize = Marshal.SizeOf(typeof(CURSORINFO)) };
             x = y = 0; shown = false; handle = IntPtr.Zero;
             if (!GetCursorInfo(ref ci)) return false;
-            x = ci.pt.X; y = ci.pt.Y; shown = (ci.flags & 1) != 0 || (Privacy.CursorHidden && ci.hCursor != IntPtr.Zero); handle = ci.hCursor;
+            x = ci.pt.X; y = ci.pt.Y; shown = (ci.flags & 1) != 0; handle = ci.hCursor;
             return true;
         }
 

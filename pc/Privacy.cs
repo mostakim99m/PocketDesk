@@ -8,7 +8,7 @@ namespace PocketDesk
 {
     /// Privacy screen: the PC's monitors show a dark "in use from a phone" screen, while the phone still sees and
     /// uses the desktop under it (the cover is left out of the screen picture and lets the phone's clicks through).
-    /// The PC's own keyboard and mouse buttons are blocked meanwhile; its mouse still moves the pointer. Ctrl+Alt+Del
+    /// The PC's own keyboard and mouse are blocked meanwhile (the pointer does not move either). Ctrl+Alt+Del
     /// on the PC ends the blocking. The phone's input is sent by this program (marked injected) and always goes through.
     public sealed class Privacy
     {
@@ -31,13 +31,6 @@ namespace PocketDesk
         [DllImport("user32.dll")] static extern IntPtr SetWinEventHook(uint min, uint max, IntPtr mod, WinEventProc p, uint pid, uint tid, uint flags);
         [DllImport("user32.dll")] static extern bool UnhookWinEvent(IntPtr h);
         [DllImport("user32.dll")] static extern int GetWindowThreadProcessId(IntPtr h, out int pid);
-        [DllImport("Magnification.dll")] static extern bool MagInitialize();
-        [DllImport("Magnification.dll")] static extern bool MagUninitialize();
-        [DllImport("Magnification.dll")] static extern bool MagShowSystemCursor(bool show);
-
-        /// The PC's mouse pointer is hidden while the cover shows (it took the shape of what was under the cover,
-        /// a hand over a link). The phone still gets the pointer: Pointer.Read counts it as shown meanwhile.
-        public static volatile bool CursorHidden;
 
         static readonly System.Collections.Generic.Dictionary<int, bool> shellPid = new System.Collections.Generic.Dictionary<int, bool>();
         /// Windows of explorer.exe: the taskbar and Start, and what shell add-ons such as StartAllBack put there.
@@ -84,10 +77,10 @@ namespace PocketDesk
         volatile bool blocked;
         static HookProc mouseProc, keyProc;   // kept alive while the hooks are in place
 
-        /// Physical input is dropped while blocked; injected input (the phone's) and plain mouse moves go through.
+        /// Physical input is dropped while blocked; injected input (the phone's) goes through.
         IntPtr OnMouse(int code, IntPtr wp, IntPtr lp)
         {
-            if (code >= 0 && blocked && wp.ToInt32() != 0x0200 && (Marshal.ReadInt32(lp, 12) & 1) == 0) return new IntPtr(1);   // not WM_MOUSEMOVE, not LLMHF_INJECTED
+            if (code >= 0 && blocked && (Marshal.ReadInt32(lp, 12) & 1) == 0) return new IntPtr(1);   // not LLMHF_INJECTED
             return CallNextHookEx(IntPtr.Zero, code, wp, lp);
         }
         IntPtr OnKey(int code, IntPtr wp, IntPtr lp)
@@ -188,8 +181,6 @@ namespace PocketDesk
                 t.Start();
                 shownProc = (hook, ev, h, obj, child, thread, time) => { if (obj == 0 && KeepUnder(h)) foreach (var c in covers) Settle(c.Handle); };
                 IntPtr shown = SetWinEventHook(0x8002, 0x8002, IntPtr.Zero, shownProc, 0, 0, 0);   // EVENT_OBJECT_SHOW, out of context
-                bool mag = false;
-                try { mag = MagInitialize(); if (mag) { CursorHidden = true; MagShowSystemCursor(false); } } catch (Exception) { mag = false; }
                 // the PC's own keys and clicks; Ctrl+Alt+Del (another desktop takes the input) lets them through again
                 mouseProc = OnMouse; keyProc = OnKey;
                 IntPtr mod = GetModuleHandle(null);
@@ -200,7 +191,6 @@ namespace PocketDesk
                 Application.Run();
                 watch.Dispose();
                 if (shown != IntPtr.Zero) UnhookWinEvent(shown);
-                if (mag) { try { MagShowSystemCursor(true); MagUninitialize(); } catch (Exception) { } CursorHidden = false; }
                 if (hm != IntPtr.Zero) UnhookWindowsHookEx(hm);
                 if (hk != IntPtr.Zero) UnhookWindowsHookEx(hk);
                 t.Dispose();
@@ -218,7 +208,7 @@ namespace PocketDesk
             else if (t != null) new Thread(() => { Thread.Sleep(800); var g = first; if (g != null) try { g.BeginInvoke(new Action(Application.ExitThread)); } catch (Exception) { } }) { IsBackground = true }.Start();
         }
 
-        /// Blocks or frees the PC's own keyboard and mouse buttons while the privacy screen is shown.
+        /// Blocks or frees the PC's own keyboard and mouse while the privacy screen is shown.
         public bool Block(bool on)
         {
             blocked = on;
