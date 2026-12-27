@@ -202,11 +202,18 @@ namespace PocketDesk
 
         void StartPair()
         {
-            string code = host.StartPairing();
-            if (string.IsNullOrEmpty(code)) { Toast.Pop("PocketDesk is starting", "Try again in a moment.", Look.Hero); return; }
-            pairing = true; pairEnds = DateTime.UtcNow.AddMinutes(5); pairCode = code;
-            pairTimer.Start();
-            Build();
+            // the installed version asks the service's agent: never wait for it here, the window would freeze
+            new Thread(() =>
+            {
+                string code = host.StartPairing();
+                Ui(() =>
+                {
+                    if (string.IsNullOrEmpty(code)) { Toast.Pop("PocketDesk is starting", "Try again in a moment.", Look.Hero); return; }
+                    pairing = true; pairEnds = DateTime.UtcNow.AddMinutes(5); pairCode = code;
+                    pairTimer.Start();
+                    Build();
+                });
+            }) { IsBackground = true }.Start();
         }
 
         void StopPair()

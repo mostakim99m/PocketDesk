@@ -229,7 +229,8 @@ namespace PocketDesk
                     var ps = new PipeSecurity();
                     ps.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null), PipeAccessRights.FullControl, AccessControlType.Allow));
                     ps.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.InteractiveSid, null), PipeAccessRights.ReadWrite, AccessControlType.Allow));
-                    p = new NamedPipeServerStream("PocketDesk.Ui", PipeDirection.InOut, 8, PipeTransmissionMode.Byte, PipeOptions.None, 4096, 4096, ps);
+                    // overlapped: news can be written while a read waits (with plain pipes Windows makes them wait for each other)
+                    p = new NamedPipeServerStream("PocketDesk.Ui", PipeDirection.InOut, 8, PipeTransmissionMode.Byte, PipeOptions.Asynchronous, 4096, 4096, ps);
                     p.WaitForConnection();
                     uint theirs;
                     // only the person at this screen (this session) may pair phones
@@ -313,12 +314,12 @@ namespace PocketDesk
             {
                 try
                 {
-                    var p = new NamedPipeClientStream(".", "PocketDesk.Ui", PipeDirection.InOut);
+                    var p = new NamedPipeClientStream(".", "PocketDesk.Ui", PipeDirection.InOut, PipeOptions.Asynchronous);
                     p.Connect(3000);
                     var r = new StreamReader(p, new UTF8Encoding(false));
                     lock (gate) { pipe = p; w = new StreamWriter(p, new UTF8Encoding(false)); }
                     told = false;
-                    new Thread(() => { Migrate(); if (DevicesChanged != null) DevicesChanged(); }) { IsBackground = true }.Start();
+                    new Thread(() => { Migrate(); Refresh(); }) { IsBackground = true }.Start();
                     string line;
                     while ((line = r.ReadLine()) != null)
                     {
@@ -326,7 +327,7 @@ namespace PocketDesk
                         string[] f = line.Split('\t');
                         if (f[0] == "E connected" && Connected != null) Connected(f[1], f.Length > 2 ? f[2] : "");
                         else if (f[0] == "E disconnected" && Disconnected != null) Disconnected(f.Length > 1 ? f[1] : "");
-                        else if (f[0] == "E devices" && DevicesChanged != null) DevicesChanged();
+                        else if (f[0] == "E devices") new Thread(Refresh) { IsBackground = true }.Start();   // not here: this thread reads the answer
                         else if (f[0] == "E problem" && Problem != null) Problem(f.Length > 1 ? f[1] : "");
                     }
                 }
@@ -356,17 +357,25 @@ namespace PocketDesk
 
         public bool Ready { get { lock (gate) return w != null; } }
         public string StartPairing() { return Ask("pair"); }
-        public void StopPairing() { Ask("stoppair"); }
-        public void Kick(string why) { Ask("kick\t" + why); }
-        public void Remove(string id) { Ask("remove\t" + id); }
-
-        public List<Device> Devices()
+        public void StopPairing() { new Thread(() => Ask("stoppair")) { IsBackground = true }.Start(); }
+        public void Kick(string why) { new Thread(() => Ask("kick\t" + why)) { IsBackground = true }.Start(); }
+        public void Remove(string id)
         {
-            var list = new List<Device>();
+            lock (cacheLock) cache.RemoveAll(d => d.Id == id);
+            new Thread(() => { Ask("remove\t" + id); Refresh(); }) { IsBackground = true }.Start();
+        }
+
+        // the window draws from this copy, so it never waits for the agent
+        List<Device> cache = new List<Device>();
+        readonly object cacheLock = new object();
+        public List<Device> Devices() { lock (cacheLock) return new List<Device>(cache); }
+
+        void Refresh()
+        {
             string a = Ask("devices");
-            if (string.IsNullOrEmpty(a)) return list;
-            try { list = new JavaScriptSerializer().Deserialize<List<Device>>(a); } catch (Exception) { }
-            return list;
+            if (a == null) return;
+            try { var list = new JavaScriptSerializer().Deserialize<List<Device>>(a); lock (cacheLock) cache = list ?? new List<Device>(); } catch (Exception) { }
+            if (DevicesChanged != null) DevicesChanged();
         }
 
         public static string ImportFile { get { return Path.Combine(Store.UserDir, "phones-to-move.json"); } }

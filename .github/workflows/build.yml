@@ -150,6 +150,12 @@ jobs:
             $ms = New-Object IO.MemoryStream; $small.Save($ms, [System.Drawing.Imaging.ImageFormat]::Jpeg)
             "FRAME_$f " + [Convert]::ToBase64String($ms.ToArray())
           }
+          # the tray app with the service: it must stay responsive (it talks to the agent through a pipe)
+          $ui = Start-Process "$env:ProgramFiles\PocketDesk\PocketDesk.exe" -PassThru
+          Start-Sleep -Seconds 6; $ui.Refresh()
+          "Tray app: responding=$($ui.Responding) title='$($ui.MainWindowTitle)'"
+          if (-not $ui.Responding) { Write-Error "the tray app froze"; exit 1 }
+          Stop-Process -Id $ui.Id -Force
           Start-Process "$env:ProgramFiles\PocketDesk\Uninstall PocketDesk.exe" -ArgumentList '/S', "_?=$env:ProgramFiles\PocketDesk" -Wait
           Start-Sleep -Seconds 2
           if (Get-Service PocketDesk -ErrorAction SilentlyContinue) { Write-Error "the uninstaller left the service"; exit 1 }
