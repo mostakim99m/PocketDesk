@@ -1,6 +1,7 @@
 package com.pocketdesk.app;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.widget.Button;
@@ -39,6 +40,8 @@ public class SettingsActivity extends Activity {
         choice("Starts in", "mode", new String[]{"touch", "touchpad"}, new String[]{"Touch", "Touchpad"}, false);
         choice("Share the clipboard", "clipS", new String[]{"on", "off"}, new String[]{"On", "Off"}, false);
         choice("Picture quality", "quality", new String[]{"auto", "high", "balanced", "low"}, new String[]{"Auto", "High", "Medium", "Low"}, false);
+        flag("Sound from the PC", "sound", false, "Off", "On");
+        flag("Screen direction", "landscape", false, "Turns with phone", "Always sideways");
 
         LinearLayout g = group();
         g.addView(Look.text(this, "Away from home", 16, true, Look.ink), Look.lp(this, -1, -2, 0, 0, 6, 0, 0));
@@ -46,6 +49,8 @@ public class SettingsActivity extends Activity {
         t.setLineSpacing(0, 1.15f);
         g.addView(t, Look.lp(this, -1, -2, 0, 0, 6, 0, 8));
 
+        Button howTo = Look.button(this, "How to use PocketDesk", Look.card, Look.main, 0, v -> help(this));
+        col.addView(howTo, Look.lp(this, -1, 52, 0, 0, 0, 0, 12));
         Button about = Look.button(this, "About PocketDesk", Look.card, Look.main, 0, v -> About.show(this));
         col.addView(about, Look.lp(this, -1, 52, 0, 0, 0, 0, 0));
     }
@@ -73,8 +78,40 @@ public class SettingsActivity extends Activity {
                 if (restart) recreate(); else build();
             });
             b.setTextSize(14);
+            b.setSingleLine(true);   // "Medium" broke onto two lines on narrow phones
+            b.setPadding(Look.dp(this, 2), 0, Look.dp(this, 2), 0);
             row.addView(b, Look.lp(this, 0, 44, 1, 0, 0, i < values.length - 1 ? 6 : 0, 0));
         }
         g.addView(row);
+    }
+
+    /** An on/off setting kept as a boolean. */
+    private void flag(String title, String key, boolean def, String offName, String onName) {
+        LinearLayout g = group();
+        g.addView(Look.text(this, title, 16, true, Look.ink), Look.lp(this, -1, -2, 0, 0, 6, 0, 8));
+        LinearLayout row = new LinearLayout(this);
+        boolean cur = Store.prefs.getBoolean(key, def);
+        for (int i = 0; i < 2; i++) {
+            final boolean v = i == 1;
+            boolean on = v == cur;
+            Button b = Look.button(this, v ? onName : offName, on ? Look.main : Look.bg, on ? Look.on : Look.ink, 0, x -> {
+                Store.prefs.edit().putBoolean(key, v).apply();
+                build();
+            });
+            b.setTextSize(14);
+            b.setSingleLine(true);
+            b.setPadding(Look.dp(this, 2), 0, Look.dp(this, 2), 0);
+            row.addView(b, Look.lp(this, 0, 44, 1, 0, 0, i == 0 ? 6 : 0, 0));
+        }
+        g.addView(row);
+    }
+
+    static void help(Activity a) {
+        new AlertDialog.Builder(a).setTitle("Using PocketDesk").setMessage(
+                "Touch mode\n• Tap: click there\n• Touch and hold: right-click\n• Touch, hold, then move: drag (select text, move windows)\n• Slide one finger: move the pointer\n\n"
+                + "Touchpad mode\n• Slide: move the pointer\n• Tap: click\n• Tap, then touch again and move: drag\n\n"
+                + "Both\n• Two fingers up or down: scroll\n• Two-finger tap: right-click\n• Pinch: zoom in and out\n• Keyboard and Keys: type, and Ctrl, Alt, Win, arrows, F-keys, Ctrl+Alt+Del\n• Text you copy on the phone or the PC can be pasted on the other\n\n"
+                + "Menu (the tab at the top)\n• Mode: touch or touchpad\n• Fit: the whole screen again after zooming\n• Send a file: into Downloads on the PC\n• Privacy screen: the PC's monitors are covered while you use it from here\n• Settings: sound, screen direction, picture quality\n• The tab can be slid left or right")
+                .setPositiveButton("OK", null).show();
     }
 }

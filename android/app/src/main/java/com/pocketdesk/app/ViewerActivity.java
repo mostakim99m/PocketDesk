@@ -548,7 +548,7 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
     private boolean paintModsLater;
 
     // ---------- menu ----------
-    private Button kbBtn, keysBtn, landBtn, soundBtn, privBtn;
+    private Button kbBtn, keysBtn, privBtn;
     private boolean privacy;
 
     private LinearLayout buildPanel() {
@@ -572,8 +572,6 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
         row.addView(keysBtn);
         modeBtn = item(touchpad ? "Mode: Touchpad" : "Mode: Touch", v -> setMode(!touchpad));
         row.addView(modeBtn);
-        landBtn = item("Landscape", v -> setLandscape(!landscape()));
-        row.addView(landBtn);
         screenBtn = item("Screen 1", v -> {
             monitor = (monitor + 1) % Math.max(1, monitors);
             desk.zoom = 1; desk.panX = desk.panY = 0;
@@ -582,13 +580,11 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
         screenBtn.setVisibility(View.GONE);
         row.addView(screenBtn);
         row.addView(item("Fit", v -> { desk.zoom = 1; desk.panX = desk.panY = 0; desk.invalidate(); }));
-        soundBtn = item("Sound", v -> setSound(!sound()));
-        row.addView(soundBtn);
         row.addView(item("Send a file", v -> pickFile()));
         privBtn = item("Privacy screen", v -> setPrivacy(!privacy));
         row.addView(privBtn);
-        row.addView(item("Quality", v -> pickQuality()));
-        row.addView(item("Help", v -> help()));
+        // used now and then: Sound, Landscape, Picture quality and the help are in Settings
+        row.addView(item("Settings", v -> openSettings()));
         row.addView(item("Disconnect", v -> finish()));
         HorizontalScrollView hs = new HorizontalScrollView(this);
         hs.setHorizontalScrollBarEnabled(false);
@@ -607,7 +603,7 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
     /** Buttons that are on look on (keyboard open, keys shown, landscape, sound). */
     private void paintItems() {
         if (kbBtn == null) return;
-        Object[][] on = {{kbBtn, imeShown}, {keysBtn, keyBar.getVisibility() == View.VISIBLE}, {landBtn, landscape()}, {soundBtn, sound()}, {privBtn, privacy}};
+        Object[][] on = {{kbBtn, imeShown}, {keysBtn, keyBar.getVisibility() == View.VISIBLE}, {privBtn, privacy}};
         for (Object[] o : on) {
             boolean b = (Boolean) o[1];
             Look.paint((Button) o[0], b ? Look.c(0x8aaeff) : Look.c(0x26304a), b ? Look.c(0x0a1640) : Color.WHITE, 0);
@@ -624,10 +620,25 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
 
     private boolean landscape() { return Store.prefs.getBoolean("landscape", false); }
 
-    private void setLandscape(boolean on) {
-        Store.prefs.edit().putBoolean("landscape", on).apply();
-        setRequestedOrientation(on ? android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE : android.content.pm.ActivityInfo.SCREEN_ORIENTATION_FULL_USER);
-        paintItems();
+    private void applyLandscape() {
+        setRequestedOrientation(landscape() ? android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE : android.content.pm.ActivityInfo.SCREEN_ORIENTATION_FULL_USER);
+    }
+
+    /** Settings while connected: the connection stays, and what changed there applies on the way back. */
+    private void openSettings() {
+        togglePanel();
+        picking = true;
+        startActivityForResult(new Intent(this, SettingsActivity.class), SETTINGS);
+    }
+
+    private void settingsBack() {
+        picking = false;
+        applyLandscape();
+        boolean pad = Store.prefs.getString("mode", "touch").equals("touchpad");
+        if (pad != touchpad) setMode(pad);
+        post(new Proto.W(Proto.SETTINGS).u8(quality()).u16(1920).u8(255).done());
+        post(new Proto.W(Proto.SOUND).u8(sound() ? 1 : 0).done());
+        if (!sound()) audio.stop();
     }
 
     private void showInfo() {
@@ -643,23 +654,6 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
         Store.say(pad ? "Touchpad: slide to move the pointer, tap to click" : "Touch: tap where you want to click");
     }
 
-    private void pickQuality() {
-        String[] names = {"Auto (follows the connection)", "High", "Medium", "Low (slow connections)"};
-        String[] keysQ = {"auto", "high", "balanced", "low"};
-        new AlertDialog.Builder(this).setTitle("Picture quality").setSingleChoiceItems(names, quality(), (d, w) -> {
-            Store.prefs.edit().putString("quality", keysQ[w]).apply();
-            post(new Proto.W(Proto.SETTINGS).u8(w).u16(1920).u8(255).done());
-            d.dismiss();
-        }).show();
-    }
-
-    private void help() {
-        new AlertDialog.Builder(this).setTitle("Using PocketDesk").setMessage(
-                "Touch mode\n• Tap: click there\n• Touch and hold: right-click\n• Touch, hold, then move: drag (select text, move windows)\n• Slide one finger: move the pointer\n\n"
-                + "Touchpad mode\n• Slide: move the pointer\n• Tap: click\n• Tap, then touch again and move: drag\n\n"
-                + "Both\n• Two fingers up or down: scroll\n• Two-finger tap: right-click\n• Pinch: zoom in and out\n• Keyboard and Keys: type, and Ctrl, Alt, Win, arrows, F-keys, Ctrl+Alt+Del\n• Text you copy on the phone or the PC can be pasted on the other\n\nMenu (the tab at the top)\n• Sound: hear the PC\n• Send a file: into Downloads on the PC\n• Landscape: keep the screen sideways\n• Privacy screen: the PC's monitors go dark while you use it from here\n• The tab can be slid left or right")
-                .setPositiveButton("OK", null).show();
-    }
 
     // ---------- privacy screen: the PC's monitors go dark, the phone still sees and uses it ----------
     private void setPrivacy(boolean on) {
@@ -671,15 +665,9 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
     // ---------- sound ----------
     private boolean sound() { return Store.prefs.getBoolean("sound", false); }
 
-    private void setSound(boolean on) {
-        Store.prefs.edit().putBoolean("sound", on).apply();
-        post(new Proto.W(Proto.SOUND).u8(on ? 1 : 0).done());
-        if (!on) audio.stop();
-        paintItems();
-    }
 
     // ---------- files to the PC ----------
-    private static final int PICK = 7;
+    private static final int PICK = 7, SETTINGS = 8;
 
     private void pickFile() {
         Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
@@ -689,6 +677,7 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
     @Override protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
         if (req == PICK) picking = false;
+        if (req == SETTINGS) { settingsBack(); return; }
         if (req != PICK || res != RESULT_OK || data == null) return;
         final List<Uri> files = new ArrayList<>();
         if (data.getClipData() != null) for (int i = 0; i < data.getClipData().getItemCount(); i++) files.add(data.getClipData().getItemAt(i).getUri());
