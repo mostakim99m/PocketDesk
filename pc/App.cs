@@ -281,8 +281,8 @@ namespace PocketDesk
                 for (int i = 0; i < 2; i++)
                 {
                     bool on = host.PrivacyLook == i + 1;
-                    looks[i].Face = on ? Look.Main : Color.Empty; looks[i].Border = on ? Color.Empty : Look.Line;
-                    looks[i].ForeColor = on ? Look.On : Look.Ink; looks[i].Invalidate();
+                    looks[i].Face = on ? Look.Solid : Color.Empty; looks[i].Border = on ? Color.Empty : Look.Line;
+                    looks[i].ForeColor = on ? Look.OnSolid : Look.Ink; looks[i].Invalidate();
                 }
             };
             for (int i = 0; i < 2; i++)
@@ -342,7 +342,7 @@ namespace PocketDesk
                 card.Controls.Add(rm);
                 ry += 60;
             }
-            var add = new Btn("Add a phone", 15, true) { Face = Look.Main, ForeColor = Look.On, Radius = 20, Under = Look.Card };
+            var add = new Btn("Add a phone", 15, true) { Face = Look.Solid, ForeColor = Look.OnSolid, Radius = 20, Under = Look.Card };
             add.SetBounds(Look.S(16), Look.S(rows * 60 + 16), Look.S(356), Look.S(42));
             add.Click += delegate { StartPair(); };
             card.Controls.Add(add);

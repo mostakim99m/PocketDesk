@@ -74,7 +74,7 @@ public class SettingsActivity extends Activity {
         for (int i = 0; i < values.length; i++) {
             final String v = values[i];
             boolean on = v.equals(cur);
-            Button b = Look.button(this, names[i], on ? Look.main : Look.bg, on ? Look.on : Look.ink, 0, x -> {
+            Button b = Look.button(this, names[i], on ? Look.fill : Look.bg, on ? Look.onFill : Look.ink, 0, x -> {
                 Store.prefs.edit().putString(key, v).apply();
                 if (restart) recreate(); else build();
             });
@@ -95,7 +95,7 @@ public class SettingsActivity extends Activity {
         for (int i = 0; i < 2; i++) {
             final boolean v = i == 1;
             boolean on = v == cur;
-            Button b = Look.button(this, v ? onName : offName, on ? Look.main : Look.bg, on ? Look.on : Look.ink, 0, x -> {
+            Button b = Look.button(this, v ? onName : offName, on ? Look.fill : Look.bg, on ? Look.onFill : Look.ink, 0, x -> {
                 Store.prefs.edit().putBoolean(key, v).apply();
                 build();
             });

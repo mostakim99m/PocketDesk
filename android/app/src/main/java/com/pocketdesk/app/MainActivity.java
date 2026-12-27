@@ -38,7 +38,7 @@ public class MainActivity extends Activity {
         ScrollView s = new ScrollView(this);
         s.addView(rows);
         page.addView(s, Look.lp(this, -1, 0, 1, 0, 0, 0, 0));
-        page.addView(Look.button(this, "Add a PC", Look.main, Look.on, 0, v -> startActivity(new Intent(this, PairActivity.class))), Look.lp(this, -1, 54, 0, 16, 4, 16, 16));
+        page.addView(Look.button(this, "Add a PC", Look.fill, Look.onFill, 0, v -> startActivity(new Intent(this, PairActivity.class))), Look.lp(this, -1, 54, 0, 16, 4, 16, 16));
 
         setContentView(page);
         Look.edges(this, page, false, (t, bot) -> page.setPadding(0, t, 0, bot));

@@ -491,7 +491,7 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
     }
 
     private void paintMods() {
-        for (int i = 0; i < 4; i++) Look.paint(modBtns[i], mods[i] ? Look.main : Look.c(0x26304a), mods[i] ? Look.on : Color.WHITE, 0);
+        for (int i = 0; i < 4; i++) Look.paint(modBtns[i], mods[i] ? Look.fill : Look.c(0x26304a), Color.WHITE, 0);
     }
 
     private void toggleKeyboard() {
@@ -666,7 +666,7 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
         Object[][] on = {{kbBtn, imeShown}, {keysBtn, keyBar.getVisibility() == View.VISIBLE}, {landBtn, landscape()}};
         for (Object[] o : on) {
             boolean b = (Boolean) o[1];
-            Look.paint((Button) o[0], b ? Look.c(0x8aaeff) : Look.c(0x26304a), b ? Look.c(0x0a1640) : Color.WHITE, 0);
+            Look.paint((Button) o[0], b ? Look.c(0x2c5fdc) : Look.c(0x26304a), Color.WHITE, 0);
         }
     }
 
