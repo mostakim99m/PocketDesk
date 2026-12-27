@@ -33,16 +33,22 @@ Install [Tailscale](https://tailscale.com) on the PC and on the phone, signed in
 | Scroll | Two fingers up or down | Two fingers up or down |
 | Zoom | Pinch | Pinch |
 
-The menu button at the top right opens the keyboard, a row of keys (Ctrl, Alt, Win, arrows, F1–F12 …), the mode, the picture quality and Disconnect.
+The menu button at the top right opens the keyboard, a row of keys (Ctrl, Alt, Win, arrows, F1–F12, Ctrl+Alt+Del …), the mode, the monitor, the picture quality and Disconnect.
+
+Text copied on the phone can be pasted on the PC, and the other way round (Settings › Share the clipboard).
+
+## Lock screen and UAC
+
+The installed version runs a small Windows service, so the phone can also see and use the lock screen, the sign-in screen, UAC prompts and programs running as administrator, and send Ctrl+Alt+Del. The portable version cannot: Windows keeps those away from normal programs.
 
 ## Security
 
-Pairing uses a one-time code from the QR, good for 5 minutes. Each phone then gets its own key, kept on the phone and, protected for the Windows user, on the PC. Every message is encrypted with AES-256 and signed with HMAC-SHA256. A phone removed on the PC can no longer connect. While a phone is connected, a bar at the top of the PC's screen says so and has a Disconnect button.
+Pairing uses a one-time code from the QR, good for 5 minutes. Each phone then gets its own key, kept on the phone and, protected for the Windows user, on the PC. Every message is encrypted with AES-256 and signed with HMAC-SHA256. A phone removed on the PC can no longer connect. While a phone is connected, a small sign at the top of the PC's screen says so (clicks go through it). Disconnect from the tray icon or the PocketDesk window.
 
-## Limits in this version
+## Limits
 
-- The lock screen, the sign-in screen and UAC prompts cannot be seen or used yet, and programs running as administrator do not take the phone's input. Windows blocks that for normal programs; this comes in a later version.
-- Only the main monitor is shown. No sound.
+- No sound yet.
+- The picture is sent as changed parts of the screen (JPEG): fine for work, less smooth for video.
 
 ## Build
 
