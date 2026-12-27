@@ -34,7 +34,7 @@ public class PhoneTest {
         Proto.W p1 = new Proto.W(Proto.FILE_DATA).u32(1); p1.b.write("hello ".getBytes(), 0, 6); ch.send(p1.done());
         Proto.W p2 = new Proto.W(Proto.FILE_DATA).u32(1); p2.b.write("world".getBytes(), 0, 5); ch.send(p2.done());
         ch.send(new Proto.W(Proto.FILE_END).u32(1).done());
-        int audio = 0; boolean saved2 = false;
+        int audio = 0; boolean saved2 = false; long lateArea = 0;
         int frames = 0, rects = 0, info = 0, cursor = 0, shapes = 0; long bytes = 0; int fw = 0, fh = 0;
         boolean saved = false, moved = false, typed = false;
         long end = System.currentTimeMillis() + 12000;
@@ -62,6 +62,12 @@ public class PhoneTest {
                         if (!saved && w == fw && h == fh) {
                             try (FileOutputStream f = new FileOutputStream(a[4] + "/first-frame.jpg")) { f.write(m, o, len); }
                             saved = true;
+                        }
+                        // the biggest change after the privacy screen came on: it must not be the dark cover
+                        if (System.currentTimeMillis() - t0 > 4000 && (long) w * h > lateArea) {
+                            lateArea = (long) w * h;
+                            try (FileOutputStream f = new FileOutputStream(a[4] + "/late.jpg")) { f.write(m, o, len); }
+                            System.out.println("late part " + w + "x" + h + " at " + x + "," + y);
                         }
                         o += len; rects++;
                     }

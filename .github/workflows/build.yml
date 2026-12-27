@@ -130,6 +130,7 @@ jobs:
           $small = New-Object System.Drawing.Bitmap $img, 480, ([int](480 * $img.Height / $img.Width))
           $ms = New-Object IO.MemoryStream; $small.Save($ms, [System.Drawing.Imaging.ImageFormat]::Jpeg)
           "FIRSTFRAME " + [Convert]::ToBase64String($ms.ToArray())
+          if (Test-Path ci-out\late.jpg) { "LATEFRAME " + [Convert]::ToBase64String([IO.File]::ReadAllBytes((Resolve-Path ci-out\late.jpg))) }
       - name: Portable zip and installer
         shell: pwsh
         run: |
