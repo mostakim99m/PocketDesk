@@ -1,0 +1,93 @@
+using System;
+using System.Drawing;
+using System.Runtime.InteropServices;
+using System.Threading;
+using System.Windows.Forms;
+
+namespace PocketDesk
+{
+    /// Privacy screen: the PC's monitors show a dark "in use from a phone" screen, while the phone still sees and
+    /// uses the desktop under it (the cover is left out of the screen picture and lets the phone's clicks through).
+    /// The PC's own keyboard and mouse are blocked meanwhile (the installed version only; Ctrl+Alt+Del ends it).
+    public sealed class Privacy
+    {
+        [DllImport("user32.dll")] static extern bool SetWindowDisplayAffinity(IntPtr h, uint a);
+        [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int hh, uint flags);
+        [DllImport("user32.dll")] static extern bool BlockInput(bool block);
+
+        Thread ui;
+        volatile Form first;
+        volatile bool blocked;
+
+        public bool On { get { return ui != null; } }
+
+        sealed class Cover : Form
+        {
+            readonly string phone;
+            public Cover(Rectangle r, string phone)
+            {
+                this.phone = phone;
+                FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false; TopMost = true; StartPosition = FormStartPosition.Manual;
+                BackColor = Color.FromArgb(12, 16, 28); Bounds = r; DoubleBuffered = true;
+            }
+            protected override bool ShowWithoutActivation { get { return true; } }
+            // never focused, not in Alt+Tab, and clicks go through (the phone's clicks reach the desktop under it)
+            protected override CreateParams CreateParams { get { var p = base.CreateParams; p.ExStyle |= 0x08000000 | 0x80 | 0x20 | 0x80000 | 0x8; return p; } }
+            protected override void OnHandleCreated(EventArgs e)
+            {
+                base.OnHandleCreated(e);
+                SetWindowDisplayAffinity(Handle, 0x11);   // left out of screen pictures (Windows 10 2004 and newer)
+            }
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                var g = e.Graphics;
+                using (var big = new Font("Segoe UI Semibold", 26f)) using (var small = new Font("Segoe UI", 14f))
+                using (var w = new SolidBrush(Color.White)) using (var s = new SolidBrush(Color.FromArgb(163, 175, 204)))
+                {
+                    var f = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+                    var r = ClientRectangle;
+                    g.DrawString("This PC is in use from " + phone, big, w, new RectangleF(0, r.Height / 2 - 60, r.Width, 60), f);
+                    g.DrawString("PocketDesk privacy screen", small, s, new RectangleF(0, r.Height / 2 + 4, r.Width, 40), f);
+                }
+            }
+        }
+
+        public void Show(string phone)
+        {
+            if (ui != null) return;
+            ui = new Thread(() =>
+            {
+                Desk.Follow();
+                var covers = new System.Collections.Generic.List<Cover>();
+                foreach (var m in Monitors.All()) { var c = new Cover(m, phone); c.Show(); covers.Add(c); }
+                first = covers[0];
+                // stay above everything, the taskbar and the Start menu too
+                var t = new System.Windows.Forms.Timer { Interval = 700 };
+                t.Tick += delegate { foreach (var c in covers) SetWindowPos(c.Handle, new IntPtr(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010); };
+                t.Start();
+                Application.Run();
+                t.Dispose();
+                foreach (var c in covers) c.Dispose();
+            }) { IsBackground = true, Name = "privacy" };
+            ui.SetApartmentState(ApartmentState.STA);
+            ui.Start();
+        }
+
+        public void Hide()
+        {
+            var f = first; var t = ui;
+            ui = null; first = null;
+            if (f != null) { try { f.BeginInvoke(new Action(Application.ExitThread)); } catch (Exception) { } }
+            else if (t != null) new Thread(() => { Thread.Sleep(800); var g = first; if (g != null) try { g.BeginInvoke(new Action(Application.ExitThread)); } catch (Exception) { } }) { IsBackground = true }.Start();
+        }
+
+        /// Call from the thread that sends the phone's input: only that thread may send input while it is blocked.
+        public bool Block(bool on)
+        {
+            if (on == blocked) return true;
+            if (!BlockInput(on)) return false;
+            blocked = on;
+            return true;
+        }
+    }
+}

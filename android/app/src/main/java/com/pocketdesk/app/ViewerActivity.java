@@ -103,9 +103,43 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
         root.addView(panel, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
 
         // a small tab at the top: pulls the menu down, and stays out of the way of the PC's screen
-        handle = Look.icon(this, R.drawable.ic_down, "Menu", 0x8C000000, Color.WHITE, v -> togglePanel());
-        FrameLayout.LayoutParams mp = new FrameLayout.LayoutParams(Look.dp(this, 52), Look.dp(this, 26), Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        // faint, small, and it can be slid left or right out of the way (tap opens the menu)
+        handle = new ImageButton(this);
+        handle.setImageResource(R.drawable.ic_down);
+        handle.setColorFilter(0xDDFFFFFF);
+        handle.setContentDescription("Menu");
+        android.graphics.drawable.GradientDrawable tab = new android.graphics.drawable.GradientDrawable();
+        float rr = Look.dp(this, 12);
+        tab.setCornerRadii(new float[]{0, 0, 0, 0, rr, rr, rr, rr});
+        tab.setColor(0x38000000);
+        handle.setBackground(tab);
+        handle.setPadding(0, 0, 0, 0);
+        handle.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+        FrameLayout.LayoutParams mp = new FrameLayout.LayoutParams(Look.dp(this, 44), Look.dp(this, 20), Gravity.TOP | Gravity.START);
         root.addView(handle, mp);
+        handle.setOnTouchListener(new View.OnTouchListener() {
+            float startX, startRaw; boolean slid;
+            @Override public boolean onTouch(View v, MotionEvent e) {
+                switch (e.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN: startRaw = e.getRawX(); startX = v.getX(); slid = false; return true;
+                    case MotionEvent.ACTION_MOVE:
+                        float dx = e.getRawX() - startRaw;
+                        if (Math.abs(dx) > Look.dp(ViewerActivity.this, 6)) slid = true;
+                        if (slid) v.setX(Math.max(0, Math.min(((View) v.getParent()).getWidth() - v.getWidth(), startX + dx)));
+                        return true;
+                    case MotionEvent.ACTION_UP:
+                        if (slid) {
+                            int room = Math.max(1, ((View) v.getParent()).getWidth() - v.getWidth());
+                            Store.prefs.edit().putFloat("tab", v.getX() / room).apply();
+                        } else togglePanel();
+                        return true;
+                }
+                return false;
+            }
+        });
+        root.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, orr, ob) -> {
+            if (r - l != orr - ol) handle.setX(Store.prefs.getFloat("tab", 0.5f) * Math.max(0, (r - l) - handle.getWidth()));
+        });
         if (landscape()) setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
 
         setContentView(root);
@@ -168,6 +202,7 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
                 });
                 send(new Proto.W(Proto.SETTINGS).u8(quality()).u16(1920).u8(monitor).done());
                 send(new Proto.W(Proto.SOUND).u8(sound() ? 1 : 0).done());
+                if (privacy) send(new Proto.W(Proto.ACTION).u8(2).u8(1).done());   // connected again: still private
                 runOnUiThread(this::phoneClip);
                 Thread pinger = new Thread(this::pingLoop);
                 pinger.start();
@@ -509,7 +544,8 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
     private boolean paintModsLater;
 
     // ---------- menu ----------
-    private Button kbBtn, keysBtn, landBtn, soundBtn;
+    private Button kbBtn, keysBtn, landBtn, soundBtn, privBtn;
+    private boolean privacy;
 
     private LinearLayout buildPanel() {
         LinearLayout p = new LinearLayout(this);
@@ -545,6 +581,8 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
         soundBtn = item("Sound", v -> setSound(!sound()));
         row.addView(soundBtn);
         row.addView(item("Send a file", v -> pickFile()));
+        privBtn = item("Privacy screen", v -> setPrivacy(!privacy));
+        row.addView(privBtn);
         row.addView(item("Quality", v -> pickQuality()));
         row.addView(item("Help", v -> help()));
         row.addView(item("Disconnect", v -> finish()));
@@ -565,7 +603,7 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
     /** Buttons that are on look on (keyboard open, keys shown, landscape, sound). */
     private void paintItems() {
         if (kbBtn == null) return;
-        Object[][] on = {{kbBtn, imeShown}, {keysBtn, keyBar.getVisibility() == View.VISIBLE}, {landBtn, landscape()}, {soundBtn, sound()}};
+        Object[][] on = {{kbBtn, imeShown}, {keysBtn, keyBar.getVisibility() == View.VISIBLE}, {landBtn, landscape()}, {soundBtn, sound()}, {privBtn, privacy}};
         for (Object[] o : on) {
             boolean b = (Boolean) o[1];
             Look.paint((Button) o[0], b ? Look.c(0x8aaeff) : Look.c(0x26304a), b ? Look.c(0x0a1640) : Color.WHITE, 0);
@@ -615,8 +653,15 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
         new AlertDialog.Builder(this).setTitle("Using PocketDesk").setMessage(
                 "Touch mode\n• Tap: click there\n• Touch and hold: right-click\n• Touch, hold, then move: drag (select text, move windows)\n• Slide one finger: move the pointer\n\n"
                 + "Touchpad mode\n• Slide: move the pointer\n• Tap: click\n• Tap, then touch again and move: drag\n\n"
-                + "Both\n• Two fingers up or down: scroll\n• Two-finger tap: right-click\n• Pinch: zoom in and out\n• Keyboard and Keys: type, and Ctrl, Alt, Win, arrows, F-keys, Ctrl+Alt+Del\n• Text you copy on the phone or the PC can be pasted on the other\n\nMenu (the tab at the top)\n• Sound: hear the PC\n• Send a file: into Downloads on the PC\n• Landscape: keep the screen sideways")
+                + "Both\n• Two fingers up or down: scroll\n• Two-finger tap: right-click\n• Pinch: zoom in and out\n• Keyboard and Keys: type, and Ctrl, Alt, Win, arrows, F-keys, Ctrl+Alt+Del\n• Text you copy on the phone or the PC can be pasted on the other\n\nMenu (the tab at the top)\n• Sound: hear the PC\n• Send a file: into Downloads on the PC\n• Landscape: keep the screen sideways\n• Privacy screen: the PC's monitors go dark while you use it from here\n• The tab can be slid left or right")
                 .setPositiveButton("OK", null).show();
+    }
+
+    // ---------- privacy screen: the PC's monitors go dark, the phone still sees and uses it ----------
+    private void setPrivacy(boolean on) {
+        privacy = on;
+        post(new Proto.W(Proto.ACTION).u8(2).u8(on ? 1 : 0).done());
+        paintItems();
     }
 
     // ---------- sound ----------

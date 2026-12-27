@@ -28,6 +28,7 @@ public class PhoneTest {
         ch.send(new Proto.W(Proto.SETTINGS).u8(0).u16(1920).u8(0).done());
         ch.send(new Proto.W(Proto.CLIP_FROM_PHONE).str("from the phone").done());
         ch.send(new Proto.W(Proto.SOUND).u8(1).done());
+        ch.send(new Proto.W(Proto.ACTION).u8(2).u8(1).done());   // privacy screen: the picture must still show the desktop
         // a small file, in two pieces
         ch.send(new Proto.W(Proto.FILE_BEGIN).u32(1).u64(11).str("pocketdesk-test.txt").done());
         Proto.W p1 = new Proto.W(Proto.FILE_DATA).u32(1); p1.b.write("hello ".getBytes(), 0, 6); ch.send(p1.done());
@@ -89,6 +90,7 @@ public class PhoneTest {
             }
         }
         System.out.println("frames " + frames + ", parts " + rects + ", " + bytes / 1024 + " KB, pointer updates " + cursor + ", pointer pictures " + shapes);
+        ch.send(new Proto.W(Proto.ACTION).u8(2).u8(0).done());
         System.out.println("sound packets " + audio);
         if (!saved2) fail("the file was not saved");
         if (info == 0) fail("no screen info");

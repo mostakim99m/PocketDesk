@@ -284,6 +284,7 @@ namespace PocketDesk
             }
             catch (Exception) { if (alive) Why = "The phone went away"; }
             alive = false;
+            if (privacy.On) { privacy.Block(false); privacy.Hide(); }
             if (sound != null) sound.Stop();
             foreach (var f in files.Values) { try { f.Item1.Dispose(); File.Delete(f.Item2); } catch (Exception) { } }   // cut short: not kept
             try { tcp.Close(); } catch (Exception) { }
@@ -374,7 +375,17 @@ namespace PocketDesk
                     host.Received(fe.Item2);
                     break;
                 case Kind.Action:
-                    if (m.Length >= 2 && m[1] == 1)
+                    if (m.Length >= 3 && m[1] == 2)   // privacy screen on / off
+                    {
+                        if (m[2] != 0)
+                        {
+                            privacy.Show(Name);
+                            if (!privacy.Block(true)) Send(new Msg(Kind.Note).Str("Privacy screen is on. The PC's own keyboard and mouse still work: blocking them needs the installed version.").Done());
+                            else Send(new Msg(Kind.Note).Str("Privacy screen is on: the PC shows a dark screen and its keyboard and mouse are off.").Done());
+                        }
+                        else { privacy.Block(false); privacy.Hide(); }
+                    }
+                    else if (m.Length >= 2 && m[1] == 1)
                     {
                         string err = host.CtrlAltDel != null ? host.CtrlAltDel() : "Ctrl+Alt+Del needs the installed version of PocketDesk.";
                         if (err != null) Send(new Msg(Kind.Note).Str(err).Done());
@@ -386,6 +397,7 @@ namespace PocketDesk
         void Touched() { lastInput = Environment.TickCount; }
 
         Sound sound;
+        readonly Privacy privacy = new Privacy();
         readonly Dictionary<int, Tuple<FileStream, string>> files = new Dictionary<int, Tuple<FileStream, string>>();
 
         /// A file from the phone: into the signed-in person's Downloads, with a new name if that one is taken.
