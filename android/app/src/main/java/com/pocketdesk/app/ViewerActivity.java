@@ -146,9 +146,9 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
         setContentView(root);
         immersive();
         root.getViewTreeObserver().addOnGlobalLayoutListener(() -> {
-            int kb = kbHeight();
+            int kb = coverHeight();
             if (col.getPaddingBottom() != kb) { col.setPadding(0, 0, 0, kb); desk.post(() -> { desk.clampPan(); desk.follow(); desk.invalidate(); }); }
-            boolean open = kb > 0;
+            boolean open = kbHeight() > 0;
             if (open != imeShown) { imeShown = open; paintItems(); }   // closed with the phone's own button too
         });
         clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
@@ -505,12 +505,23 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
     private boolean imeShown;
     private FrameLayout root;
 
-    /** The phone keyboard's height now (0: closed), from the part of the window it leaves visible. */
-    private int kbHeight() {
+    /** How much of this window the keyboard covers (0 when the phone already made the window smaller for it). */
+    private int coverHeight() {
         Rect r = new Rect();
         root.getWindowVisibleDisplayFrame(r);
         int kb = root.getRootView().getHeight() - r.bottom;
         return kb < root.getRootView().getHeight() / 7 ? 0 : kb;   // smaller: just the navigation bar
+    }
+
+    /** The keyboard's height on the screen (0: closed). Measured against the whole screen, since the phone may
+     *  shrink the window for the keyboard: measured against the window, an open keyboard looked closed. */
+    private int kbHeight() {
+        Rect r = new Rect();
+        root.getWindowVisibleDisplayFrame(r);
+        android.graphics.Point size = new android.graphics.Point();
+        getWindowManager().getDefaultDisplay().getRealSize(size);
+        int kb = size.y - r.bottom;
+        return kb < size.y / 7 ? 0 : kb;   // smaller: just the navigation bar
     }
 
     private Button smallKey(String label, View.OnClickListener on) {
