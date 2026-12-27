@@ -30,6 +30,28 @@ namespace PocketDesk
         delegate void WinEventProc(IntPtr hook, uint ev, IntPtr h, int obj, int child, uint thread, uint time);
         [DllImport("user32.dll")] static extern IntPtr SetWinEventHook(uint min, uint max, IntPtr mod, WinEventProc p, uint pid, uint tid, uint flags);
         [DllImport("user32.dll")] static extern bool UnhookWinEvent(IntPtr h);
+        [DllImport("user32.dll")] static extern int GetWindowThreadProcessId(IntPtr h, out int pid);
+        [DllImport("Magnification.dll")] static extern bool MagInitialize();
+        [DllImport("Magnification.dll")] static extern bool MagUninitialize();
+        [DllImport("Magnification.dll")] static extern bool MagShowSystemCursor(bool show);
+
+        /// The PC's mouse pointer is hidden while the cover shows (it took the shape of what was under the cover,
+        /// a hand over a link). The phone still gets the pointer: Pointer.Read counts it as shown meanwhile.
+        public static volatile bool CursorHidden;
+
+        static readonly System.Collections.Generic.Dictionary<int, bool> shellPid = new System.Collections.Generic.Dictionary<int, bool>();
+        /// Windows of explorer.exe: the taskbar and Start, and what shell add-ons such as StartAllBack put there.
+        static bool FromExplorer(IntPtr h)
+        {
+            int pid; GetWindowThreadProcessId(h, out pid);
+            bool yes;
+            if (shellPid.TryGetValue(pid, out yes)) return yes;
+            try { using (var p = System.Diagnostics.Process.GetProcessById(pid)) yes = string.Equals(p.ProcessName, "explorer", StringComparison.OrdinalIgnoreCase); }
+            catch (Exception) { yes = false; }
+            if (shellPid.Count > 200) shellPid.Clear();
+            shellPid[pid] = yes;
+            return yes;
+        }
 
         /// Windows kept under the cover: the taskbar, the Start menu, tooltips (the mouse moving over the desktop under
         /// the cover shows them) and PocketDesk's own bar. Other always-on-top windows (a lock screen app such as
@@ -42,7 +64,7 @@ namespace PocketDesk
             if (c == "Shell_TrayWnd" || c == "Shell_SecondaryTrayWnd" || c == "Windows.UI.Core.CoreWindow" || c == "XamlExplorerHostIslandWindow"
                 || c == "tooltips_class32" || c == "SysShadow") return true;
             sb.Length = 0; GetWindowText(h, sb, sb.Capacity);
-            return sb.ToString() == "PocketDesk bar";
+            return sb.ToString() == "PocketDesk bar" || FromExplorer(h);
         }
 
         /// Puts the cover just above the highest window that belongs under it, so windows above that one keep their place.
@@ -166,6 +188,8 @@ namespace PocketDesk
                 t.Start();
                 shownProc = (hook, ev, h, obj, child, thread, time) => { if (obj == 0 && KeepUnder(h)) foreach (var c in covers) Settle(c.Handle); };
                 IntPtr shown = SetWinEventHook(0x8002, 0x8002, IntPtr.Zero, shownProc, 0, 0, 0);   // EVENT_OBJECT_SHOW, out of context
+                bool mag = false;
+                try { mag = MagInitialize(); if (mag) { CursorHidden = true; MagShowSystemCursor(false); } } catch (Exception) { mag = false; }
                 // the PC's own keys and clicks; Ctrl+Alt+Del (another desktop takes the input) lets them through again
                 mouseProc = OnMouse; keyProc = OnKey;
                 IntPtr mod = GetModuleHandle(null);
@@ -176,6 +200,7 @@ namespace PocketDesk
                 Application.Run();
                 watch.Dispose();
                 if (shown != IntPtr.Zero) UnhookWinEvent(shown);
+                if (mag) { try { MagShowSystemCursor(true); MagUninitialize(); } catch (Exception) { } CursorHidden = false; }
                 if (hm != IntPtr.Zero) UnhookWindowsHookEx(hm);
                 if (hk != IntPtr.Zero) UnhookWindowsHookEx(hk);
                 t.Dispose();

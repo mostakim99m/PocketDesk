@@ -100,6 +100,7 @@ jobs:
           [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool IsWindowVisible(System.IntPtr h);
           [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool GetLayeredWindowAttributes(System.IntPtr h, out int key, out byte alpha, out int flags);
           [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool GetWindowRect(System.IntPtr h, int[] r);
+          [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool GetCursorInfo(int[] ci);
           '@
           $covers = 0
           $cb = [W.C+P]{ param($h, $l)
@@ -115,6 +116,8 @@ jobs:
           # look again for a few seconds if it is not there yet (a slow machine), and say when it was seen
           for ($try = 0; $try -lt 8 -and $covers -lt 1; $try++) { if ($try) { Start-Sleep -Seconds 1 }; [W.C]::EnumWindows($cb, [IntPtr]::Zero) | Out-Null }
           "cover looked for $try time(s)"
+          $ci = New-Object int[] 6; $ci[0] = 24; [W.C]::GetCursorInfo($ci) | Out-Null
+          "PC mouse pointer while the cover shows: flags=$($ci[1]) (0 = hidden)"
           $jp.WaitForExit(); Get-Content ci-out\phone.txt
           $code = $jp.ExitCode
           if ($covers -lt 1) {
