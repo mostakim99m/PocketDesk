@@ -17,6 +17,8 @@ namespace PocketDesk
         const uint ALL = 0x10000000;
 
         [ThreadStatic] static string current;
+        /// The calling thread is not on the input desktop (Windows refused the move): err is why.
+        [ThreadStatic] public static int Stuck;
         [ThreadStatic] static IntPtr handle;
 
         public static string Name(IntPtr d)
@@ -32,12 +34,13 @@ namespace PocketDesk
             IntPtr d = OpenInputDesktop(0, false, ALL);
             if (d == IntPtr.Zero) return null;
             string name = Name(d);
-            if (name != current && SetThreadDesktop(d))
+            if (name == current) { CloseDesktop(d); Stuck = 0; return name; }
+            if (SetThreadDesktop(d))
             {
                 if (handle != IntPtr.Zero) CloseDesktop(handle);
-                handle = d; current = name;
+                handle = d; current = name; Stuck = 0;
             }
-            else CloseDesktop(d);
+            else { Stuck = Marshal.GetLastWin32Error(); CloseDesktop(d); }
             return name;
         }
     }

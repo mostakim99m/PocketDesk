@@ -7,6 +7,7 @@ using System.Linq;
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 
@@ -264,7 +265,9 @@ namespace PocketDesk
 
         public void Run()
         {
-            var t = new Thread(Stream) { IsBackground = true, Name = "screen" };
+            // the screen thread starts again when Windows will not move it to another desktop (it then has
+            // something tied to the old one); a new thread can always move
+            var t = new Thread(() => { while (alive && Stream()) { } }) { IsBackground = true, Name = "screen" };
             var p = new Thread(PointerLoop) { IsBackground = true, Name = "pointer" };
             t.Start(); p.Start();
             try
@@ -387,10 +390,21 @@ namespace PocketDesk
         // ---------- the screen ----------
         int q = 70; double level = 1;   // JPEG quality and scale, tuned to the connection when Auto
 
-        void Stream()
+        long frameNo;
+
+        /// Sends the screen until the session ends (false) or the thread has to be replaced (true).
+        bool Stream()
+        {
+            bool again = false;
+            var th = new Thread(() => again = StreamOn()) { IsBackground = true, Name = "screen" };
+            th.Start(); th.Join();
+            return again;
+        }
+
+        bool StreamOn()
         {
             Grabber g = null; Differ d = null;
-            long frameNo = 0;
+            bool failNoted = false;
             int idle = 0, tuneAt = Environment.TickCount;
             string desk = "";
             try
@@ -399,6 +413,7 @@ namespace PocketDesk
                 {
                     // the lock screen and UAC prompts are other desktops: follow them, and send a whole new picture
                     string now = Desk.Follow();
+                    if (now != null && Desk.Stuck != 0) { Send(new Msg(Kind.Note).Str("Moving to the " + now + " screen (" + Desk.Stuck + ")").Done()); Thread.Sleep(500); return true; }
                     if (now != null && now != desk) { desk = now; if (d != null) d.Reset(); }
 
                     var mons = Monitors.All();
@@ -427,7 +442,11 @@ namespace PocketDesk
                         if (sent.Count >= 2) { Monitor.Wait(flight, 30); if (sent.Count >= 2) { DropLost(); continue; } }
                     }
 
-                    if (!g.Grab()) { Thread.Sleep(200); continue; }
+                    if (!g.Grab())
+                    {
+                        if (!failNoted) { failNoted = true; Send(new Msg(Kind.Note).Str("The " + (now ?? "current") + " screen cannot be read (" + Marshal.GetLastWin32Error() + ")").Done()); }
+                        Thread.Sleep(200); continue;
+                    }
                     var rects = d.Changes(g.Bits);
                     if (rects.Count == 0)
                     {
@@ -452,8 +471,9 @@ namespace PocketDesk
                     if (Environment.TickCount - lastHeard > 20000) { Close("The phone stopped answering"); break; }
                 }
             }
-            catch (Exception) { if (alive) Close("Connection lost"); }
+            catch (Exception e) { Program.Log(e); if (alive) Close("Connection lost"); }
             finally { if (g != null) g.Dispose(); }
+            return false;
         }
 
         void DropLost()
