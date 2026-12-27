@@ -414,7 +414,6 @@ namespace PocketDesk
                 while (alive)
                 {
                     // the lock screen and UAC prompts are other desktops: follow them, and send a whole new picture
-                    Program.Trace("follow");
                     string now = Desk.Follow();
                     Program.Trace("desk " + now + " stuck " + Desk.Stuck);
                     if (now != null && Desk.Stuck != 0) { Send(new Msg(Kind.Note).Str("Moving to the " + now + " screen (" + Desk.Stuck + ")").Done()); Thread.Sleep(500); return true; }
@@ -436,6 +435,7 @@ namespace PocketDesk
                         d = new Differ(fw, fh, g.Stride);
                         monX = mr.X; monY = mr.Y; monW = mr.Width; monH = mr.Height;
                         frameW = fw; frameH = fh;
+                        Program.Trace("info " + fw + "x" + fh);
                         ch.Send(new Msg(Kind.Info).U16(mr.Width).U16(mr.Height).U16(fw).U16(fh).U8(mi).U8(mons.Count).Str(host.PcName).Done());
                     }
                     if (refresh) { refresh = false; d.Reset(); }
@@ -455,7 +455,6 @@ namespace PocketDesk
                         Thread.Sleep(200); continue;
                     }
                     var rects = d.Changes(g.Bits);
-                    Program.Trace("rects " + rects.Count);
                     if (rects.Count == 0)
                     {
                         idle++;
@@ -473,6 +472,7 @@ namespace PocketDesk
                     }
                     lock (flight) sent[frameNo] = Environment.TickCount;
                     ch.Send(msg.Done());
+                    Program.Trace("frame sent " + frameNo + " parts " + rects.Count);
 
                     if (quality == 0 && Environment.TickCount - tuneAt > 1000) { tuneAt = Environment.TickCount; Tune(); }
                     Thread.Sleep(15);
