@@ -113,7 +113,8 @@ jobs:
             }
             $true }
           # look again for a few seconds if it is not there yet (a slow machine), and say when it was seen
-          for ($try = 0; $try -lt 8 -and $covers -lt 1; $try++) { if ($try) { Start-Sleep -Seconds 1 }; [W.C]::EnumWindows($cb, [IntPtr]::Zero) | Out-Null }
+          # (java can take a while to start on a busy runner: two failed runs had not even connected yet)
+          for ($try = 0; $try -lt 40 -and $covers -lt 1 -and -not $jp.HasExited; $try++) { if ($try) { Start-Sleep -Milliseconds 500 }; [W.C]::EnumWindows($cb, [IntPtr]::Zero) | Out-Null }
           "cover looked for $try time(s)"
           $jp.WaitForExit(); Get-Content ci-out\phone.txt
           $code = $jp.ExitCode
