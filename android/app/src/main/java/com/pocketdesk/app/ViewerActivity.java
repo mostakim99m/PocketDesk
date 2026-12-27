@@ -587,9 +587,15 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
             row.addView(modBtns[i], Look.lp(this, -2, 40, 0, 0, 0, 6, 0));
         }
         Object[][] list = {
-                {"Esc", 0x1B}, {"Tab", 0x09}, {"←", 0x25}, {"↑", 0x26}, {"↓", 0x28}, {"→", 0x27}, {"Del", 0x2E},
+                {"Esc", 0x1B}, {"Tab", 0x09}, {R.drawable.ic_key_left, 0x25}, {R.drawable.ic_key_up, 0x26}, {R.drawable.ic_key_down, 0x28}, {R.drawable.ic_key_right, 0x27}, {"Del", 0x2E},
                 {"Home", 0x24}, {"End", 0x23}, {"PgUp", 0x21}, {"PgDn", 0x22}};
-        for (Object[] k : list) { final int vk = (Integer) k[1]; row.addView(smallKey((String) k[0], v -> key(vk)), Look.lp(this, -2, 40, 0, 0, 0, 6, 0)); }
+        String[] arrowNames = {"Left", "Up", "Right", "Down"};   // VK 0x25 to 0x28
+        for (Object[] k : list) {
+            final int vk = (Integer) k[1];
+            if (k[0] instanceof String) { row.addView(smallKey((String) k[0], v -> key(vk)), Look.lp(this, -2, 40, 0, 0, 0, 6, 0)); continue; }
+            // arrows are drawn: some phones' bold font shows the arrow characters as other letters (IJ, ij, ’, ŉ)
+            row.addView(Look.icon(this, (Integer) k[0], arrowNames[vk - 0x25], Look.c(0x26304a), Color.WHITE, v -> key(vk)), Look.lp(this, 48, 40, 0, 0, 0, 6, 0));
+        }
         row.addView(smallKey("Ctrl+Alt+Del", v -> post(new Proto.W(Proto.ACTION).u8(1).done())), Look.lp(this, -2, 40, 0, 0, 0, 6, 0));
         row.addView(smallKey("Alt+Tab", v -> combo(0x12, 0x09)), Look.lp(this, -2, 40, 0, 0, 0, 6, 0));
         row.addView(smallKey("Win+D", v -> combo(0x5B, 0x44)), Look.lp(this, -2, 40, 0, 0, 0, 6, 0));
