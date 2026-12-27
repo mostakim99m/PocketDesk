@@ -77,7 +77,7 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
         root.setBackgroundColor(Color.BLACK);
         desk = new DeskView(this);
         desk.setOnTouchListener((v, e) -> { touch(e); return true; });
-        LinearLayout col = new LinearLayout(this);
+        col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
         col.addView(desk, new LinearLayout.LayoutParams(-1, 0, 1));
         keyBar = buildKeyBar();
@@ -661,7 +661,23 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
     }
 
     /** Buttons that are on look on (keyboard open, keys shown, landscape, sound). */
+    private LinearLayout col;
+
+    /** The Keys row sits at the bottom, but at the top while the phone keyboard is open: Gboard's top strip
+     *  (GIF, clipboard, mic) is not counted as keyboard, and it covered the row. At the top it goes below the
+     *  menu when that is open, else below the menu tab. */
+    private void placeKeys() {
+        if (col == null || keyBar == null) return;
+        boolean top = imeShown;
+        int want = top ? 0 : col.getChildCount() - 1;
+        if (col.indexOfChild(keyBar) != want) { col.removeView(keyBar); col.addView(keyBar, top ? 0 : col.getChildCount()); }
+        LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) keyBar.getLayoutParams();
+        int m = !top ? 0 : panel != null && panel.getVisibility() == View.VISIBLE ? panel.getHeight() : Look.dp(this, 20);
+        if (lp.topMargin != m) { lp.topMargin = m; keyBar.setLayoutParams(lp); }
+    }
+
     private void paintItems() {
+        placeKeys();
         if (kbBtn == null) return;
         Object[][] on = {{kbBtn, imeShown}, {keysBtn, keyBar.getVisibility() == View.VISIBLE}, {landBtn, landscape()}};
         for (Object[] o : on) {
@@ -677,7 +693,8 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
         if (show) {
             syncIme();
             showInfo(); paintItems();
-        }
+            panel.post(this::placeKeys);   // the menu's height is known once it is laid out
+        } else placeKeys();
         if (paintModsLater) { paintModsLater = false; paintMods(); }
     }
 
