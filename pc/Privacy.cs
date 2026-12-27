@@ -15,6 +15,24 @@ namespace PocketDesk
         [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int hh, uint flags);
         [DllImport("user32.dll")] static extern bool BlockInput(bool block);
         [DllImport("user32.dll")] static extern bool SetLayeredWindowAttributes(IntPtr h, int key, byte alpha, int flags);
+        [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, uint cmd);
+        [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, System.Text.StringBuilder s, int n);
+
+        /// Only Windows' own taskbar and Start menu are pushed under the cover. Other always-on-top windows (a lock
+        /// screen app such as FaceGuard, a break reminder such as EyeGuardian) stay above it: fighting them made both flicker.
+        static bool ShellAbove(IntPtr cover)
+        {
+            var sb = new System.Text.StringBuilder(128);
+            for (IntPtr h = GetWindow(cover, 3); h != IntPtr.Zero; h = GetWindow(h, 3))   // GW_HWNDPREV: the windows above
+            {
+                if (!IsWindowVisible(h)) continue;
+                sb.Length = 0; GetClassName(h, sb, sb.Capacity);
+                string c = sb.ToString();
+                if (c == "Shell_TrayWnd" || c == "Shell_SecondaryTrayWnd" || c == "Windows.UI.Core.CoreWindow" || c == "XamlExplorerHostIslandWindow") return true;
+            }
+            return false;
+        }
 
         Thread ui;
         volatile Form first;
@@ -64,9 +82,9 @@ namespace PocketDesk
                 var covers = new System.Collections.Generic.List<Cover>();
                 foreach (var m in Monitors.All()) { var c = new Cover(m, phone); c.Show(); covers.Add(c); }
                 first = covers[0];
-                // stay above everything, the taskbar and the Start menu too
+                // above the taskbar and the Start menu; other always-on-top programs are left alone
                 var t = new System.Windows.Forms.Timer { Interval = 700 };
-                t.Tick += delegate { foreach (var c in covers) SetWindowPos(c.Handle, new IntPtr(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010); };
+                t.Tick += delegate { foreach (var c in covers) if (ShellAbove(c.Handle)) SetWindowPos(c.Handle, new IntPtr(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010); };
                 t.Start();
                 Application.Run();
                 t.Dispose();
