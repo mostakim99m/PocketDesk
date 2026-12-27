@@ -361,7 +361,7 @@ namespace PocketDesk
                 Thread.Sleep(16);
                 if (frameW <= 1) continue;
                 int px, py; bool shown; IntPtr ph;
-                if (!Pointer.Read(out px, out py, out shown, out ph)) continue;
+                if (!Pointer.Read(out px, out py, out shown, out ph)) { Program.Trace("no pointer"); continue; }
                 var r = Mon;
                 if (!r.Contains(px, py)) shown = false;   // on another monitor
                 int fx = (int)((long)(px - r.X) * frameW / r.Width), fy = (int)((long)(py - r.Y) * frameH / r.Height);
@@ -372,7 +372,9 @@ namespace PocketDesk
                         lastHandle = ph.ToInt64();
                         try
                         {
+                            Program.Trace("picture");
                             int hx, hy; byte[] png = Pointer.Picture(ph, out hx, out hy);
+                            Program.Trace("picture done");
                             ch.Send(new Msg(Kind.CursorShape).U16(hx).U16(hy).Bytes(png).Done());
                         }
                         catch (Exception) { }
@@ -412,7 +414,9 @@ namespace PocketDesk
                 while (alive)
                 {
                     // the lock screen and UAC prompts are other desktops: follow them, and send a whole new picture
+                    Program.Trace("follow");
                     string now = Desk.Follow();
+                    Program.Trace("desk " + now + " stuck " + Desk.Stuck);
                     if (now != null && Desk.Stuck != 0) { Send(new Msg(Kind.Note).Str("Moving to the " + now + " screen (" + Desk.Stuck + ")").Done()); Thread.Sleep(500); return true; }
                     if (now != null && now != desk) { desk = now; if (d != null) d.Reset(); }
 
@@ -442,12 +446,16 @@ namespace PocketDesk
                         if (sent.Count >= 2) { Monitor.Wait(flight, 30); if (sent.Count >= 2) { DropLost(); continue; } }
                     }
 
-                    if (!g.Grab())
+                    Program.Trace("grab");
+                    bool grabbed = g.Grab();
+                    Program.Trace("grabbed " + grabbed);
+                    if (!grabbed)
                     {
                         if (!failNoted) { failNoted = true; Send(new Msg(Kind.Note).Str("The " + (now ?? "current") + " screen cannot be read (" + Marshal.GetLastWin32Error() + ")").Done()); }
                         Thread.Sleep(200); continue;
                     }
                     var rects = d.Changes(g.Bits);
+                    Program.Trace("rects " + rects.Count);
                     if (rects.Count == 0)
                     {
                         idle++;
