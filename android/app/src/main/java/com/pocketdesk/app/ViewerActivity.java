@@ -522,14 +522,8 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
         for (int i = 0; i < 4; i++) {
             final int k = i;
             modBtns[i] = smallKey(modNames[i], v -> { mods[k] = !mods[k]; paintMods(); });
-            if (i == 3) {
-                // Win: a tap opens Start; touch and hold keeps it down for the next key (Win+R, Win+E …)
-                modBtns[i].setOnClickListener(v -> {
-                    if (mods[3]) { mods[3] = false; paintMods(); }
-                    else combo(0x5B);
-                });
-                modBtns[i].setOnLongClickListener(v -> { mods[3] = true; paintMods(); return true; });
-            }
+            // Win: a tap holds it for the next key like the others; touch and hold opens Start
+            if (i == 3) modBtns[i].setOnLongClickListener(v -> { mods[3] = false; paintMods(); combo(0x5B); return true; });
             row.addView(modBtns[i], Look.lp(this, -2, 40, 0, 0, 0, 6, 0));
         }
         Object[][] list = {
