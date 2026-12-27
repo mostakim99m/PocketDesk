@@ -89,7 +89,12 @@ namespace PocketDesk
         public int PrivacyLook { get { return store.PrivacyLook == 1 ? 1 : 2; } set { store.PrivacyLook = value; store.Save(); } }
         public void Received(string path) { var f = FileReceived; if (f != null) f(path); }
 
-        public Host(Store s) { store = s; }
+        public Host(Store s)
+        {
+            store = s;
+            Sound.Persist = v => { store.VolumeBack = v; store.Save(); };
+            Sound.RestoreSaved(store.VolumeBack);
+        }
 
         void ClipChanged(string t) { var c = current; if (c != null && c.Alive) c.Send(new Msg(Kind.ClipToPhone).Str(t).Done()); }
 

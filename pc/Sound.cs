@@ -47,6 +47,69 @@ namespace PocketDesk
             [PreserveSig] int GetNextPacketSize(out uint frames);
         }
 
+        [ComImport, Guid("5CDF2C82-841E-4546-9722-0CF74078229A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        interface IAudioEndpointVolume
+        {
+            [PreserveSig] int RegisterControlChangeNotify(IntPtr n);
+            [PreserveSig] int UnregisterControlChangeNotify(IntPtr n);
+            [PreserveSig] int GetChannelCount(out uint n);
+            [PreserveSig] int SetMasterVolumeLevel(float db, IntPtr ctx);
+            [PreserveSig] int SetMasterVolumeLevelScalar(float v, IntPtr ctx);
+            [PreserveSig] int GetMasterVolumeLevel(out float db);
+            [PreserveSig] int GetMasterVolumeLevelScalar(out float v);
+        }
+
+        /// The default speakers' volume (0 to 1); sets it when set >= 0. Returns the volume before, or -1.
+        static float Volume(float set)
+        {
+            try
+            {
+                var en = (IMMDeviceEnumerator)new MMDeviceEnumerator();
+                IMMDevice dev;
+                if (en.GetDefaultAudioEndpoint(0, 1, out dev) != 0 || dev == null) return -1;
+                Guid iid = typeof(IAudioEndpointVolume).GUID; object o;
+                if (dev.Activate(ref iid, 23, IntPtr.Zero, out o) != 0) return -1;
+                var v = (IAudioEndpointVolume)o;
+                float was;
+                if (v.GetMasterVolumeLevelScalar(out was) != 0) return -1;
+                if (set >= 0) v.SetMasterVolumeLevelScalar(set, IntPtr.Zero);
+                return was;
+            }
+            catch (Exception) { return -1; }
+        }
+
+        // While the phone listens the PC's speakers are turned down to 0 (loopback takes the sound before the
+        // volume, so the phone still hears it), and put back when it stops. The volume to put back is also saved
+        // (Persist), so it comes back after a crash too (RestoreSaved at start).
+        static readonly object gate = new object();
+        static int listeners; static float back = -1;
+        public static Action<float> Persist;
+        static void Quiet()
+        {
+            lock (gate)
+            {
+                if (listeners++ > 0) return;
+                back = Volume(0);
+                if (back >= 0 && Persist != null) Persist(back);
+            }
+        }
+        static void Loud()
+        {
+            lock (gate)
+            {
+                if (--listeners > 0) return;
+                if (back >= 0) Volume(back);
+                back = -1;
+                if (Persist != null) Persist(-1);
+            }
+        }
+        public static void RestoreSaved(float saved)
+        {
+            if (saved < 0) return;
+            var t = new Thread(() => { lock (gate) { if (listeners == 0) { Volume(saved); if (Persist != null) Persist(-1); } } }) { IsBackground = true };
+            t.SetApartmentState(ApartmentState.MTA); t.Start();
+        }
+
         const int OutRate = 24000;
         readonly Action<byte[]> send;
         volatile bool on;
@@ -68,7 +131,7 @@ namespace PocketDesk
         /// Returns why the sound could not start (no speakers, …), or null; runs until Stop.
         void Run()
         {
-            IAudioClient client = null;
+            IAudioClient client = null; bool quiet = false;
             try
             {
                 var en = (IMMDeviceEnumerator)new MMDeviceEnumerator();
@@ -87,6 +150,7 @@ namespace PocketDesk
                 Marshal.ThrowExceptionForHR(client.GetService(ref icc, out o));
                 var cap = (IAudioCaptureClient)o;
                 Marshal.ThrowExceptionForHR(client.Start());
+                Quiet(); quiet = true;
 
                 var enc = new Adpcm(2);
                 double step = (double)rate / OutRate, pos = 0;
@@ -128,7 +192,11 @@ namespace PocketDesk
                 }
             }
             catch (Exception e) { Note("The PC's sound could not be read (" + e.Message.Split('\n')[0].Trim() + ")"); }
-            finally { try { if (client != null) client.Stop(); } catch (Exception) { } }
+            finally
+            {
+                try { if (client != null) client.Stop(); } catch (Exception) { }
+                if (quiet) Loud();
+            }
         }
 
         public Action<string> OnNote;
