@@ -33,9 +33,11 @@ Install [Tailscale](https://tailscale.com) on the PC and on the phone, signed in
 | Scroll | Two fingers up or down | Two fingers up or down |
 | Zoom | Pinch | Pinch |
 
-The menu button at the top right opens the keyboard, a row of keys (Ctrl, Alt, Win, arrows, F1–F12, Ctrl+Alt+Del …), the mode, the monitor, the picture quality and Disconnect.
+The small tab at the top of the screen pulls down the menu with the keyboard, a row of keys (Ctrl, Alt, Win, arrows, F1–F12, Ctrl+Alt+Del …), the mode, the monitor, the picture quality and Disconnect.
 
 Text copied on the phone can be pasted on the PC, and the other way round (Settings › Share the clipboard).
+
+**Sound** in the menu plays what the PC plays on the phone. **Send a file** puts files from the phone into Downloads on the PC.
 
 ## Lock screen and UAC
 
@@ -47,7 +49,6 @@ Pairing uses a one-time code from the QR, good for 5 minutes. Each phone then ge
 
 ## Limits
 
-- No sound yet.
 - The picture is sent as changed parts of the screen (JPEG): fine for work, less smooth for video.
 
 ## Build

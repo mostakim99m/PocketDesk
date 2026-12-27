@@ -12,39 +12,39 @@ namespace PocketDesk
         [ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
         interface IMMDeviceEnumerator
         {
-            int EnumAudioEndpoints(int flow, int mask, out IntPtr devices);
-            int GetDefaultAudioEndpoint(int flow, int role, out IMMDevice device);
+            [PreserveSig] int EnumAudioEndpoints(int flow, int mask, out IntPtr devices);
+            [PreserveSig] int GetDefaultAudioEndpoint(int flow, int role, out IMMDevice device);
         }
 
         [ComImport, Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
         interface IMMDevice
         {
-            int Activate(ref Guid iid, int ctx, IntPtr p, [MarshalAs(UnmanagedType.IUnknown)] out object o);
+            [PreserveSig] int Activate(ref Guid iid, int ctx, IntPtr p, [MarshalAs(UnmanagedType.IUnknown)] out object o);
         }
 
         [ComImport, Guid("1CB9AD4C-DBFA-4c32-B178-C2F568A703B2"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
         interface IAudioClient
         {
-            int Initialize(int share, int flags, long buffer, long period, IntPtr format, IntPtr session);
-            int GetBufferSize(out uint frames);
-            int GetStreamLatency(out long latency);
-            int GetCurrentPadding(out uint padding);
-            int IsFormatSupported(int share, IntPtr format, out IntPtr closest);
-            int GetMixFormat(out IntPtr format);
-            int GetDevicePeriod(out long def, out long min);
-            int Start();
-            int Stop();
-            int Reset();
-            int SetEventHandle(IntPtr h);
-            int GetService(ref Guid iid, [MarshalAs(UnmanagedType.IUnknown)] out object o);
+            [PreserveSig] int Initialize(int share, int flags, long buffer, long period, IntPtr format, IntPtr session);
+            [PreserveSig] int GetBufferSize(out uint frames);
+            [PreserveSig] int GetStreamLatency(out long latency);
+            [PreserveSig] int GetCurrentPadding(out uint padding);
+            [PreserveSig] int IsFormatSupported(int share, IntPtr format, out IntPtr closest);
+            [PreserveSig] int GetMixFormat(out IntPtr format);
+            [PreserveSig] int GetDevicePeriod(out long def, out long min);
+            [PreserveSig] int Start();
+            [PreserveSig] int Stop();
+            [PreserveSig] int Reset();
+            [PreserveSig] int SetEventHandle(IntPtr h);
+            [PreserveSig] int GetService(ref Guid iid, [MarshalAs(UnmanagedType.IUnknown)] out object o);
         }
 
         [ComImport, Guid("C8ADBD64-E71E-48a0-A4DE-185C395CD317"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
         interface IAudioCaptureClient
         {
-            int GetBuffer(out IntPtr data, out uint frames, out uint flags, out long pos, out long qpc);
-            int ReleaseBuffer(uint frames);
-            int GetNextPacketSize(out uint frames);
+            [PreserveSig] int GetBuffer(out IntPtr data, out uint frames, out uint flags, out long pos, out long qpc);
+            [PreserveSig] int ReleaseBuffer(uint frames);
+            [PreserveSig] int GetNextPacketSize(out uint frames);
         }
 
         const int OutRate = 24000;

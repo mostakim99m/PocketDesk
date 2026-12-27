@@ -84,6 +84,19 @@ jobs:
           $settings = @{ PcId = 'c1c1c1c1'; Theme = 'system'; Port = 47290; ShowBar = $true; Started = $true;
                          Devices = @(@{ Id = $dev; Name = 'CI Phone'; Key = [Convert]::ToBase64String($prot); Added = 0; LastSeen = 0 }) }
           $settings | ConvertTo-Json -Depth 4 | Set-Content "$dir\settings.json" -Encoding UTF8
+          # a sound card for the sound test (the build machine has none), and something playing on it
+          try {
+            Set-Service Audiosrv -StartupType Automatic -ErrorAction SilentlyContinue; Start-Service Audiosrv -ErrorAction SilentlyContinue
+            choco install vb-cable -y --no-progress --limit-output | Out-Null
+          } catch { "no virtual sound card: $_" }
+          $wav = "$env:RUNNER_TEMP\tone.wav"
+          $rate = 48000; $n = $rate * 20; $ms = New-Object IO.MemoryStream; $bw = New-Object IO.BinaryWriter $ms
+          $bw.Write([Text.Encoding]::ASCII.GetBytes('RIFF')); $bw.Write([int](36 + $n * 2)); $bw.Write([Text.Encoding]::ASCII.GetBytes('WAVEfmt '))
+          $bw.Write([int]16); $bw.Write([int16]1); $bw.Write([int16]1); $bw.Write([int]$rate); $bw.Write([int]($rate * 2)); $bw.Write([int16]2); $bw.Write([int16]16)
+          $bw.Write([Text.Encoding]::ASCII.GetBytes('data')); $bw.Write([int]($n * 2))
+          for ($i = 0; $i -lt $n; $i++) { $bw.Write([int16](8000 * [Math]::Sin(2 * [Math]::PI * 440 * $i / $rate))) }
+          [IO.File]::WriteAllBytes($wav, $ms.ToArray())
+          $player = New-Object System.Media.SoundPlayer $wav; try { $player.Play() } catch { "cannot play: $_" }
           $app = Start-Process pc\out\PocketDesk.exe -ArgumentList '-tray' -PassThru
           Start-Sleep -Seconds 3
           if ($app.HasExited) { Get-Content "$dir\crash.log" -ErrorAction SilentlyContinue; Write-Error "PocketDesk closed at start"; exit 1 }
