@@ -137,7 +137,7 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
                 return false;
             }
         });
-        root.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, orr, ob) -> {
+        root.addOnLayoutChangeListener((v, l, t, r, bot, ol, ot, orr, ob) -> {
             if (r - l != orr - ol) handle.setX(Store.prefs.getFloat("tab", 0.5f) * Math.max(0, (r - l) - handle.getWidth()));
         });
         if (landscape()) setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
