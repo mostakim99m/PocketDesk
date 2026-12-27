@@ -579,12 +579,11 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
         });
         screenBtn.setVisibility(View.GONE);
         row.addView(screenBtn);
-        row.addView(item("Fit", v -> { desk.zoom = 1; desk.panX = desk.panY = 0; desk.invalidate(); }));
+        row.addView(item("Fit to screen", v -> { desk.zoom = 1; desk.panX = desk.panY = 0; desk.invalidate(); }));
         row.addView(item("Send a file", v -> pickFile()));
         privBtn = item("Privacy screen", v -> setPrivacy(!privacy));
         row.addView(privBtn);
-        // used now and then: Sound, Landscape, Picture quality and the help are in Settings
-        row.addView(item("Settings", v -> openSettings()));
+        // used now and then: Sound, screen direction, picture quality and the help are in Settings (main screen)
         row.addView(item("Disconnect", v -> finish()));
         HorizontalScrollView hs = new HorizontalScrollView(this);
         hs.setHorizontalScrollBarEnabled(false);
@@ -620,26 +619,7 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
 
     private boolean landscape() { return Store.prefs.getBoolean("landscape", false); }
 
-    private void applyLandscape() {
-        setRequestedOrientation(landscape() ? android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE : android.content.pm.ActivityInfo.SCREEN_ORIENTATION_FULL_USER);
-    }
 
-    /** Settings while connected: the connection stays, and what changed there applies on the way back. */
-    private void openSettings() {
-        togglePanel();
-        picking = true;
-        startActivityForResult(new Intent(this, SettingsActivity.class), SETTINGS);
-    }
-
-    private void settingsBack() {
-        picking = false;
-        applyLandscape();
-        boolean pad = Store.prefs.getString("mode", "touch").equals("touchpad");
-        if (pad != touchpad) setMode(pad);
-        post(new Proto.W(Proto.SETTINGS).u8(quality()).u16(1920).u8(255).done());
-        post(new Proto.W(Proto.SOUND).u8(sound() ? 1 : 0).done());
-        if (!sound()) audio.stop();
-    }
 
     private void showInfo() {
         if (info == null) return;
@@ -667,7 +647,7 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
 
 
     // ---------- files to the PC ----------
-    private static final int PICK = 7, SETTINGS = 8;
+    private static final int PICK = 7;
 
     private void pickFile() {
         Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
@@ -677,7 +657,6 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
     @Override protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
         if (req == PICK) picking = false;
-        if (req == SETTINGS) { settingsBack(); return; }
         if (req != PICK || res != RESULT_OK || data == null) return;
         final List<Uri> files = new ArrayList<>();
         if (data.getClipData() != null) for (int i = 0; i < data.getClipData().getItemCount(); i++) files.add(data.getClipData().getItemAt(i).getUri());

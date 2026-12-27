@@ -33,7 +33,7 @@ Install [Tailscale](https://tailscale.com) on the PC and on the phone, signed in
 | Scroll | Two fingers up or down | Two fingers up or down |
 | Zoom | Pinch | Pinch |
 
-The small tab at the top of the screen pulls down the menu with the keyboard, a row of keys (Ctrl, Alt, Win, arrows, F1–F12, Ctrl+Alt+Del …), the mode, the monitor, Send a file, Privacy screen, Settings and Disconnect. Sound, screen direction and picture quality are in Settings.
+The small tab at the top of the screen pulls down the menu with the keyboard, a row of keys (Ctrl, Alt, Win, arrows, F1–F12, Ctrl+Alt+Del …), the mode, the monitor, Fit to screen, Send a file, Privacy screen and Disconnect. Sound, screen direction and picture quality are in Settings on the first screen.
 
 Text copied on the phone can be pasted on the PC, and the other way round (Settings › Share the clipboard).
 
