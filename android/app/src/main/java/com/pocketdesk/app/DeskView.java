@@ -101,9 +101,11 @@ final class DeskView extends View {
     void follow() {
         if (zoom <= 1.01f || curX < 0) return;
         PointF p = toView(curX, curY);
-        float margin = getWidth() * 0.12f;
+        // the picture starts to slide when the pointer comes within a quarter of the edge (was 12%), so what
+        // lies ahead of the pointer stays in sight
+        float margin = getWidth() * 0.25f;
         if (p.x < margin) panX += margin - p.x; else if (p.x > getWidth() - margin) panX -= p.x - (getWidth() - margin);
-        float my = getHeight() * 0.12f;
+        float my = getHeight() * 0.25f;
         if (p.y < my) panY += my - p.y; else if (p.y > getHeight() - my) panY -= p.y - (getHeight() - my);
         clampPan();
     }
