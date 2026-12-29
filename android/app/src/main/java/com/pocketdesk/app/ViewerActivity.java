@@ -453,7 +453,13 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
     private void twoFingers(MotionEvent e) {
         float d = dist(e);
         PointF m = mid(e);
-        if (!zooming && Math.abs(d / startDist - 1) > 0.12f) { zooming = true; twoMoved = true; }
+        if (!zooming && Math.abs(d / startDist - 1) > 0.12f) {
+            // zoom and slide from here on: starting from where the fingers first touched made the picture jump
+            // by everything moved before the pinch was recognised (12% of zoom and the slide so far)
+            zooming = true; twoMoved = true;
+            startMid = m; startZoom = desk.zoom; startDist = d;
+            return;
+        }
         if (zooming) {
             desk.zoomAt(startZoom * d / startDist, m.x, m.y);
             desk.panX += m.x - startMid.x; desk.panY += m.y - startMid.y;
