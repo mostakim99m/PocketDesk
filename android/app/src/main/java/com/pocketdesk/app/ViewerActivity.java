@@ -163,11 +163,14 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
     }
 
     private void immersive() {
-        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_FULLSCREEN
-                | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-                | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+        // the navigation bar is hidden only in landscape; in portrait there is room for it
+        boolean land = getResources().getConfiguration().orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE;
+        int f = View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN;
+        if (land) f |= View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION;
+        getWindow().getDecorView().setSystemUiVisibility(f);
     }
 
+    @Override public void onConfigurationChanged(android.content.res.Configuration c) { super.onConfigurationChanged(c); immersive(); }   // navigation bar: shown in portrait, hidden in landscape
     @Override public void onWindowFocusChanged(boolean has) { super.onWindowFocusChanged(has); if (has) { immersive(); phoneClip(); } }
 
     @Override protected void onStart() { super.onStart(); connect(); }
@@ -373,7 +376,12 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
                 if (two && n >= 2) { twoFingers(e); break; }
                 if (two) break;
                 float x = e.getX(), y = e.getY();
-                if (!moved && Math.hypot(x - downX, y - downY) > slop) { moved = true; if (!held) desk.removeCallbacks(longPress); }
+                if (!moved && Math.hypot(x - downX, y - downY) > slop) {
+                    moved = true; if (!held) desk.removeCallbacks(longPress);
+                    // touchpad: the pointer starts moving from here; the slop passed before was sent in one
+                    // lump and made the pointer jump at the start of a move
+                    if (touchpad) { lastX = x; lastY = y; lastMoveT = e.getEventTime(); break; }
+                }
                 if (!moved) break;
                 if (touchpad) {
                     if (tapDrag && !dragging) { dragging = true; button(0, true); }
@@ -412,14 +420,17 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
         }
     }
 
+    private long lastMoveT;
+
     private void relative(float dx, float dy, MotionEvent e) {
         // faster finger, farther pointer
-        long dt = Math.max(8, e.getEventTime() - (e.getHistorySize() > 0 ? e.getHistoricalEventTime(0) : e.getDownTime()));
+        long dt = Math.max(8, e.getEventTime() - lastMoveT);   // since the movement last sent (dx covers that span)
+        lastMoveT = e.getEventTime();
         float speed = (float) Math.hypot(dx, dy) / dt;   // px per ms
         // one finger-pixel moves the pointer about one pixel of what is on the phone's screen, so it slows down
         // when zoomed in; quick swipes go a little farther
         float perView = desk.sw / (desk.fw * desk.scale());
-        float k = perView * (0.9f + Math.min(1.2f, speed * 0.6f));
+        float k = perView * (0.75f + Math.min(1.0f, speed * 0.5f));   // a little slower than before (0.9 + up to 1.2)
         relX += dx * k; relY += dy * k;
         int ix = (int) relX, iy = (int) relY;
         if (ix == 0 && iy == 0) return;
@@ -553,7 +564,9 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
     private int coverHeight() {
         Rect r = new Rect();
         root.getWindowVisibleDisplayFrame(r);
-        int kb = root.getRootView().getHeight() - r.bottom;
+        int[] at = new int[2];
+        root.getLocationOnScreen(at);
+        int kb = at[1] + root.getHeight() - r.bottom;   // from the bottom of this screen's own area (above the navigation bar in portrait)
         return kb < root.getRootView().getHeight() / 7 ? 0 : kb;   // smaller: just the navigation bar
     }
 
