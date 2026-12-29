@@ -42,6 +42,7 @@ public class SettingsActivity extends Activity {
         choice("Picture quality", "quality", new String[]{"auto", "high", "balanced", "low"}, new String[]{"Auto", "High", "Medium", "Low"}, false);
         flag("Sound from the PC", "sound", false, "Off", "On");
         flag("Screen direction", "landscape", false, "Turns with phone", "Always sideways");
+        flag("Full screen in portrait", "fullPortrait", false, "Off", "On");
         flag("Privacy screen on the PC", "privacy", false, "Off", "On when connected");
 
         LinearLayout g = group();

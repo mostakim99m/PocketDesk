@@ -163,11 +163,12 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
     }
 
     private void immersive() {
-        // the status and navigation bars are hidden only in landscape; in portrait there is room for both
-        // (the status bar's strip is empty anyway around the camera hole)
-        boolean land = getResources().getConfiguration().orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE;
+        // the status and navigation bars are hidden in landscape; in portrait there is room for both (the status
+        // bar's strip is empty anyway around the camera hole), unless Settings asks for full screen there too
+        boolean full = getResources().getConfiguration().orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+                || Store.prefs.getBoolean("fullPortrait", false);
         int f = View.SYSTEM_UI_FLAG_LAYOUT_STABLE;
-        if (land) f |= View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+        if (full) f |= View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
                 | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION;
         getWindow().setStatusBarColor(0xFF000000);
         getWindow().setNavigationBarColor(0xFF000000);

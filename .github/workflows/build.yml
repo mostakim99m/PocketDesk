@@ -90,7 +90,6 @@ jobs:
           New-Item -ItemType Directory -Force ci-out | Out-Null
           javac -d ci-out\classes android\app\src\main\java\com\pocketdesk\app\Proto.java ci\PhoneTest.java
           if ($LASTEXITCODE -ne 0) { exit 1 }
-          $jp = Start-Process java -ArgumentList '-cp', 'ci-out\classes', 'com.pocketdesk.app.PhoneTest', 'c1c1c1c1', $dev, ([Convert]::ToBase64String($key)), '47290', 'ci-out' -NoNewWindow -PassThru -RedirectStandardOutput ci-out\phone.txt
           # while the phone has the privacy screen on: the cover must really show on the PC (opaque, full screen)
           Add-Type -Namespace W -Name C -MemberDefinition @'
           public delegate bool P(System.IntPtr h, System.IntPtr l);
@@ -112,6 +111,8 @@ jobs:
             }
             $true }
           # look again for a few seconds if it is not there yet (a slow machine), and say when it was seen
+          # the phone starts only now: compiling the window code above took longer than a quick phone run
+          $jp = Start-Process java -ArgumentList '-cp', 'ci-out\classes', 'com.pocketdesk.app.PhoneTest', 'c1c1c1c1', $dev, ([Convert]::ToBase64String($key)), '47290', 'ci-out' -NoNewWindow -PassThru -RedirectStandardOutput ci-out\phone.txt
           # looked for from the start until the pretend phone is done: a quick run had already finished (and the
           # cover was gone) when the windows used to be looked at after a fixed 6 s wait
           for ($try = 0; $try -lt 200 -and $covers -lt 1 -and -not $jp.HasExited; $try++) { if ($try) { Start-Sleep -Milliseconds 150 }; [W.C]::EnumWindows($cb, [IntPtr]::Zero) | Out-Null }
