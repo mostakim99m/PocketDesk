@@ -453,7 +453,9 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
     private void twoFingers(MotionEvent e) {
         float d = dist(e);
         PointF m = mid(e);
-        if (!zooming && Math.abs(d / startDist - 1) > 0.12f) {
+        // a gesture is a scroll or a zoom, whichever shows first: once scrolling, the fingers drifting apart a
+        // little no longer turns it into a zoom (the picture grew and shrank while scrolling)
+        if (!zooming && !twoMoved && Math.abs(d / startDist - 1) > 0.12f) {
             // zoom and slide from here on: starting from where the fingers first touched made the picture jump
             // by everything moved before the pinch was recognised (12% of zoom and the slide so far)
             zooming = true; twoMoved = true;
