@@ -372,7 +372,7 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
                 desk.removeCallbacks(longPress);
                 if (dragging) { button(0, false); dragging = false; }
                 if (n == 2) {
-                    two = true; twoMoved = false; zooming = false;
+                    two = true; twoMoved = false; zooming = false; sliding = false;
                     startDist = dist(e); startZoom = desk.zoom; startMid = mid(e);
                     scrollAcc = scrollAccX = 0;
                 }
@@ -450,12 +450,14 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
         post(new Proto.W(Proto.MOVE_REL).u16(ix & 0xffff).u16(iy & 0xffff).done());
     }
 
+    private boolean sliding;
+
     private void twoFingers(MotionEvent e) {
         float d = dist(e);
         PointF m = mid(e);
         // a gesture is a scroll or a zoom, whichever shows first: once scrolling, the fingers drifting apart a
         // little no longer turns it into a zoom (the picture grew and shrank while scrolling)
-        if (!zooming && !twoMoved && Math.abs(d / startDist - 1) > 0.12f) {
+        if (!zooming && (!twoMoved || sliding) && Math.abs(d / startDist - 1) > 0.12f) {
             // zoom and slide from here on: starting from where the fingers first touched made the picture jump
             // by everything moved before the pinch was recognised (12% of zoom and the slide so far)
             zooming = true; twoMoved = true;
@@ -470,8 +472,20 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
             return;
         }
         float dy = m.y - startMid.y, dx = m.x - startMid.x;
-        if (!twoMoved && Math.hypot(dx, dy) > slop) twoMoved = true;
+        if (!twoMoved && Math.hypot(dx, dy) > slop) {
+            twoMoved = true;
+            // fingers far apart moving together slide the picture; close together they scroll the PC
+            sliding = startDist > Look.dp(this, 150);
+            startMid = m;
+            return;
+        }
         if (!twoMoved) return;
+        if (sliding) {
+            desk.panX += dx; desk.panY += dy;
+            desk.clampPan(); desk.invalidate();
+            startMid = m;
+            return;
+        }
         // two fingers moving together: scroll, like a laptop touchpad (fingers up, page up)
         scrollAcc += dy * 3; scrollAccX += -dx * 3;
         startMid = m;
