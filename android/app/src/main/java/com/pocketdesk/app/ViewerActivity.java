@@ -327,6 +327,12 @@ public class ViewerActivity extends Activity implements KeyInput.Out {
             case Proto.AUDIO:
                 if (sound()) audio.packet(m, 1);
                 break;
+            case Proto.ADDRS: {
+                // the PC's current addresses, its Tailscale one included: kept for connecting from elsewhere
+                String[] list = new String(m, 1, m.length - 1, StandardCharsets.UTF_8).split(";");
+                runOnUiThread(() -> { Store.learn(pc, list); Store.save(); });
+                break;
+            }
             case Proto.NOTE:
                 Store.say(new String(m, 1, m.length - 1, StandardCharsets.UTF_8));
                 break;

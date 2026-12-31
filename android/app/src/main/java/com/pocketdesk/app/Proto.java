@@ -25,7 +25,7 @@ import javax.crypto.spec.SecretKeySpec;
 /** The connection to the PC: the same format as the PC app (Net.cs and Crypto.cs). No Android classes here. */
 final class Proto {
     // message types: PC to phone
-    static final int INFO = 1, FRAME = 2, CURSOR_POS = 3, CURSOR_SHAPE = 4, PONG = 5, BYE = 6, CLIP_TO_PHONE = 7, NOTE = 8, AUDIO = 9, PAIRED = 21, PRIVACY_STATE = 29;
+    static final int INFO = 1, FRAME = 2, CURSOR_POS = 3, CURSOR_SHAPE = 4, PONG = 5, BYE = 6, CLIP_TO_PHONE = 7, NOTE = 8, AUDIO = 9, PAIRED = 21, PRIVACY_STATE = 29, ADDRS = 30;
     // phone to PC
     static final int ACK = 10, MOVE_ABS = 11, BUTTON = 12, WHEEL = 13, KEY = 14, TEXT = 15, SETTINGS = 16, PING = 17, ACTION = 18, MOVE_REL = 19, HELLO = 20, REFRESH = 22, CLIP_FROM_PHONE = 23, SOUND = 24, FILE_BEGIN = 25, FILE_DATA = 26, FILE_END = 27;
 

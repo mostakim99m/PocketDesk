@@ -95,5 +95,15 @@ final class Store {
         while (p.addrs.size() > 8) p.addrs.remove(p.addrs.size() - 1);
     }
 
+    /** Adds addresses the PC says it has (after those that worked), keeping at most eight. */
+    static void learn(Pc p, String[] addrs) {
+        for (String a : addrs) {
+            if (a.isEmpty() || p.addrs.contains(a)) continue;
+            // a Tailscale address goes near the front, so trimming to eight never drops it
+            if (a.startsWith("100.")) p.addrs.add(Math.min(1, p.addrs.size()), a); else p.addrs.add(a);
+        }
+        while (p.addrs.size() > 8) p.addrs.remove(p.addrs.size() - 1);
+    }
+
     static void say(String s) { main.post(() -> Toast.makeText(app, s, Toast.LENGTH_SHORT).show()); }
 }
